@@ -1,6 +1,6 @@
 export default async function handler(req, res) {
   if (req.method !== "POST") {
-    return res.status(200).send(" RAPTOR PAY Giveaway Bot Active");
+    return res.status(200).send("⚡ RAPTOR PAY Giveaway Bot Active");
   }
 
   const token = process.env.BOT_TOKEN || "9046788234:AAFpk-zQwTTV0_6PrIeo8MceuQSA8hY-TxQ";
@@ -29,7 +29,7 @@ export default async function handler(req, res) {
   const PLANS = {
     p49: {
       key: "p49",
-      title: "Bronze (49 / 30 days)",
+      title: "Bronze (₹49 / 30 days)",
       pointsRequired: 2,
       code: "RP-BRONZE-30D",
       benefits: [
@@ -40,7 +40,7 @@ export default async function handler(req, res) {
     },
     p99: {
       key: "p99",
-      title: "Silver (99 / 30 days)",
+      title: "Silver (₹99 / 30 days)",
       pointsRequired: 3,
       code: "RP-SILVER-30D",
       benefits: [
@@ -51,7 +51,7 @@ export default async function handler(req, res) {
     },
     p199: {
       key: "p199",
-      title: "Gold (199 / 30 days)",
+      title: "Gold (₹199 / 30 days)",
       pointsRequired: 5,
       code: "RP-GOLD-199-50U",
       benefits: [
@@ -62,7 +62,7 @@ export default async function handler(req, res) {
     },
     p399: {
       key: "p399",
-      title: "Developer (399 / 30 days)",
+      title: "Developer (₹399 / 30 days)",
       pointsRequired: 10,
       code: "RP-DEV-399-VIP",
       benefits: [
@@ -73,7 +73,7 @@ export default async function handler(req, res) {
     },
     p499: {
       key: "p499",
-      title: "Unlimited (499 / 30 days)",
+      title: "Unlimited (₹499 / 30 days)",
       pointsRequired: 15,
       code: "RP-UNLIMITED-499",
       benefits: [
@@ -83,6 +83,13 @@ export default async function handler(req, res) {
       ]
     }
   };
+
+  const escapeHtml = (val) =>
+    String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
 
   const toDbKey = (rawInput) => {
     const cleaned = String(rawInput || "").trim().toLowerCase();
@@ -172,12 +179,8 @@ export default async function handler(req, res) {
     return false;
   };
 
-  // Plan key (bot) -> plan id (RaptorPay website)
   const PLAN_IDS = { p49: "bronze", p99: "silver", p199: "gold", p399: "developer", p499: "unlimited" };
 
-  // IMPORTANT: bot kabhi bhi users/<id> ya userIds/<id> ko overwrite nahi karta (wahan asli wallet/ID mapping hai).
-  // Reward sirf botRewards/<UID | 10-digit ID | email_key>/<id> me likhta hai; RaptorPay website ise apne aap
-  // user ke asli account me add kar deti hai (bonus balance + membership).
   const syncToRaptorFirebase = async ({ rawInput, telegramId, planObj, credits }) => {
     if (!FIREBASE_DB_URL || !rawInput) return { ok: false, wallet: 0, dbKey: "" };
     const base = FIREBASE_DB_URL.replace(/\/+$/, "");
@@ -224,59 +227,97 @@ export default async function handler(req, res) {
     }
   };
 
-  //        
   const postActivityLog = async ({ from, uid, membershipTitle, statusText }) => {
     const fullName = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "User";
     const uname = from?.username ? `@${from.username}` : "No Username";
 
     const logText =
-      ` *RAPTOR PAY  ACTIVITY*\n` +
-      `\n` +
-      ` *Name:* ${fullName}\n` +
-      ` *Username:* ${uname}\n` +
-      ` *Telegram ID:* \`${from?.id}\`\n` +
-      ` *RaptorPay UID / Email:* \`${uid}\`\n` +
-      ` *Membership:* ${membershipTitle}\n` +
-      ` *Status:* ${statusText}`;
+      `⚡ <b>RAPTOR PAY • ACTIVITY</b>\n` +
+      `━━━━━━━━━━━━━━━\n` +
+      `👤 <b>Name:</b> ${escapeHtml(fullName)}\n` +
+      `🔗 <b>Username:</b> ${escapeHtml(uname)}\n` +
+      `🆔 <b>ID:</b> <code>${escapeHtml(from?.id)}</code>\n` +
+      `💳 <b>UID / Email:</b> <code>${escapeHtml(uid)}</code>\n` +
+      `👑 <b>Plan:</b> ${escapeHtml(membershipTitle)}\n` +
+      `📌 <b>Status:</b> ${escapeHtml(statusText)}`;
 
     if (ACTIVITY_CHANNEL_ID) {
       await tg("sendMessage", {
         chat_id: ACTIVITY_CHANNEL_ID,
         text: logText,
-        parse_mode: "Markdown"
+        parse_mode: "HTML"
       });
     } else if (adminId) {
       await tg("sendMessage", {
         chat_id: adminId,
         text: logText,
-        parse_mode: "Markdown"
+        parse_mode: "HTML"
       });
     }
   };
 
+  // Compact & consistent inline keyboards
   const joinGateKeyboard = {
     inline_keyboard: [
-      ...CHANNELS.map((ch) => [{ text: ` Join ${ch.name}`, url: ch.url }]),
-      [{ text: " Verify & Unlock RaptorPay", callback_data: "verify_channels" }]
+      ...CHANNELS.map((ch) => [{ text: `📢 ${ch.name}`, url: ch.url }]),
+      [{ text: "✅ Verify & Unlock", callback_data: "verify_channels" }]
     ]
   };
 
+  // Main menu: includes "RaptorPay Apply Now"
   const mainMenuKeyboard = {
     inline_keyboard: [
       [
-        { text: " Claim Membership / UID", callback_data: "claim_uid_start" },
-        { text: " Refer & Earn Points", callback_data: "refer_points" }
+        { text: "🎁 Claim UID", callback_data: "claim_uid_start" },
+        { text: "👑 Membership", callback_data: "plans_points" }
       ],
       [
-        { text: " Plans & Points", callback_data: "plans_points" },
-        { text: " How It Works", callback_data: "how_it_works" }
+        { text: "👥 Refer & Earn", callback_data: "refer_points" },
+        { text: "❓ How It Works", callback_data: "how_it_works" }
       ],
       [
-        { text: " RaptorPay Apply Now", url: APP_URL }
+        { text: "🚀 RaptorPay Apply Now", url: APP_URL }
       ],
       [
-        { text: " Contact Support", callback_data: "contact_support" }
+        { text: "💬 Support", callback_data: "contact_support" }
       ]
+    ]
+  };
+
+  // Membership screen: only membership options + "RaptorPay Apply Now" + Back
+  const membershipKeyboard = {
+    inline_keyboard: [
+      [
+        { text: "Bronze ₹49", callback_data: "select_plan_p49" },
+        { text: "Silver ₹99", callback_data: "select_plan_p99" }
+      ],
+      [
+        { text: "Gold ₹199", callback_data: "select_plan_p199" },
+        { text: "Dev ₹399", callback_data: "select_plan_p399" }
+      ],
+      [
+        { text: "Unlimited ₹499", callback_data: "select_plan_p499" }
+      ],
+      [
+        { text: "🚀 RaptorPay Apply Now", url: APP_URL }
+      ],
+      [
+        { text: "⬅️ Back", callback_data: "back_main" }
+      ]
+    ]
+  };
+
+  // Inner screens: Back button only (no Apply Now outside Main & Membership)
+  const backOnlyKeyboard = {
+    inline_keyboard: [
+      [{ text: "⬅️ Back", callback_data: "back_main" }]
+    ]
+  };
+
+  const referKeyboard = {
+    inline_keyboard: [
+      [{ text: "🏆 Redeem Points", callback_data: "redeem_by_points" }],
+      [{ text: "⬅️ Back", callback_data: "back_main" }]
     ]
   };
 
@@ -284,13 +325,27 @@ export default async function handler(req, res) {
     await tg("sendMessage", {
       chat_id: chatId,
       text:
-        ` * RAPTOR PAY GIVEAWAY BOT * \n` +
-        `\n` +
-        `${note ? `${note}\n\n` : ""}` +
-        ` *Step 1:*     RaptorPay    \n` +
-        ` *Step 2:*     *Verify & Unlock RaptorPay* `,
-      parse_mode: "Markdown",
+        `⚡ <b>RAPTOR PAY GIVEAWAY</b>\n` +
+        `━━━━━━━━━━━━━━━\n` +
+        `${note ? `${escapeHtml(note)}\n\n` : ""}` +
+        `1. Join required channels\n` +
+        `2. Tap <b>Verify & Unlock</b>`,
+      parse_mode: "HTML",
       reply_markup: joinGateKeyboard
+    });
+  };
+
+  const sendMainMenu = async (chatId, user) => {
+    await tg("sendMessage", {
+      chat_id: chatId,
+      text:
+        `⚡ <b>RAPTOR PAY MENU</b>\n` +
+        `━━━━━━━━━━━━━━━\n` +
+        `⭐ <b>Points:</b> <code>${user.points}</code>\n` +
+        `🔥 <b>Offer:</b> Gold ₹199 (First 50)\n\n` +
+        `Select an option below:`,
+      parse_mode: "HTML",
+      reply_markup: mainMenuKeyboard
     });
   };
 
@@ -312,29 +367,24 @@ export default async function handler(req, res) {
       if (!check.ok) {
         await sendJoinGate(
           chatId,
-          "            *Verify & Unlock RaptorPay* "
+          "⚠️ Channels not joined yet. Join first and tap Verify & Unlock."
         );
         return res.status(200).json({ ok: true });
       }
 
       user.joinedDone = true;
-      await tg("sendMessage", {
-        chat_id: chatId,
-        text:
-          ` * RAPTOR PAY ACCESS UNLOCKED * \n` +
-          `\n` +
-          `    !\n` +
-          ` *  :* \`${user.points}\`\n` +
-          ` *First 50 Users:* Gold (199 / 30 days) \n\n` +
-          `      :`,
-        parse_mode: "Markdown",
-        reply_markup: mainMenuKeyboard
-      });
+      await sendMainMenu(chatId, user);
       return res.status(200).json({ ok: true });
     }
 
     if (!user.joinedDone) {
-      await sendJoinGate(chatId, "        ");
+      await sendJoinGate(chatId, "🔒 Join channels and verify first.");
+      return res.status(200).json({ ok: true });
+    }
+
+    if (data === "back_main") {
+      user.awaitingUid = false;
+      await sendMainMenu(chatId, user);
       return res.status(200).json({ ok: true });
     }
 
@@ -344,15 +394,14 @@ export default async function handler(req, res) {
         await tg("sendMessage", {
           chat_id: chatId,
           text:
-            ` *    !*\n` +
-            `\n` +
-            ` *RaptorPay UID / Email:* \`${user.uid}\`\n` +
-            ` *Plan:* ${currentPlan.title}\n` +
-            ` *Code:* \`${currentPlan.code}\`\n` +
-            ` *Credits Received:* +${user.creditsReceived}\n` +
-            ` *Message:*   *RaptorPay Giveaway Bot*    `,
-          parse_mode: "Markdown",
-          reply_markup: mainMenuKeyboard
+            `✅ <b>ALREADY CLAIMED</b>\n` +
+            `━━━━━━━━━━━━━━━\n` +
+            `💳 <b>UID / Email:</b> <code>${escapeHtml(user.uid)}</code>\n` +
+            `👑 <b>Plan:</b> ${escapeHtml(currentPlan.title)}\n` +
+            `🎟️ <b>Code:</b> <code>${escapeHtml(currentPlan.code)}</code>\n` +
+            `💰 <b>Credits:</b> +${user.creditsReceived}`,
+          parse_mode: "HTML",
+          reply_markup: backOnlyKeyboard
         });
         return res.status(200).json({ ok: true });
       }
@@ -361,57 +410,49 @@ export default async function handler(req, res) {
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          ` *CLAIM YOUR RAPTOR PAY MEMBERSHIP*\n` +
-          `\n` +
-          `  *RaptorPay UID*  *Email*     \n` +
-          `          \n` +
-          `  UID/Email      \n` +
-          `   *  10 * ()    `,
-        parse_mode: "Markdown",
-        reply_markup: mainMenuKeyboard
+          `🎁 <b>CLAIM MEMBERSHIP</b>\n` +
+          `━━━━━━━━━━━━━━━\n` +
+          `Send your <b>RaptorPay UID</b> or <b>Email</b>.\n` +
+          `• One claim per UID / Email\n` +
+          `• Includes <b>2–10 bonus credits</b>`,
+        parse_mode: "HTML",
+        reply_markup: backOnlyKeyboard
       });
     } else if (data === "refer_points") {
       const shareLink = `https://t.me/${botUsername}?start=${userId}`;
       const p = user.points;
 
-      let nextGoalText = "2     Bronze (49 / 30 days) ";
-      if (p >= 15) nextGoalText = "Top plan Unlimited (499 / 30 days) unlocked";
-      else if (p >= 10) nextGoalText = `15 points = Unlimited (499 / 30 days) (${15 - p} more)`;
-      else if (p >= 5) nextGoalText = `10   Developer (399 / 30 days) (${10 - p}  )`;
-      else if (p >= 3) nextGoalText = `5   Gold (199 / 30 days) (${5 - p}  )`;
-      else if (p >= 2) nextGoalText = `3   Silver (99 / 30 days) (${3 - p}  )`;
+      let nextGoalText = "2 pts = Bronze ₹49";
+      if (p >= 15) nextGoalText = "Top plan Unlimited ₹499 unlocked";
+      else if (p >= 10) nextGoalText = `15 pts = Unlimited ₹499 (${15 - p} left)`;
+      else if (p >= 5) nextGoalText = `10 pts = Dev ₹399 (${10 - p} left)`;
+      else if (p >= 3) nextGoalText = `5 pts = Gold ₹199 (${5 - p} left)`;
+      else if (p >= 2) nextGoalText = `3 pts = Silver ₹99 (${3 - p} left)`;
 
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          ` *RAPTOR PAY REFER & EARN (LIFETIME POINTS)*\n` +
-          `\n` +
-          ` *  :* \`${p}\`\n` +
-          ` * :* ${nextGoalText}\n\n` +
-          ` *2 Points* = Bronze (49 / 30 days)\n` +
-          ` *3 Points* = Silver (99 / 30 days)\n` +
-          ` *5 Points* = Gold (199 / 30 days)\n` +
-          ` *10 Points* = Developer (399 / 30 days)\n` +
-          ` *15 Points* = Unlimited (499 / 30 days)\n\n` +
-          ` * RaptorPay  :*\n\`${shareLink}\``,
-        parse_mode: "Markdown",
-        reply_markup: {
-          inline_keyboard: [
-            [{ text: " Redeem By My Points", callback_data: "redeem_by_points" }],
-            [{ text: " RaptorPay Apply Now", url: APP_URL }],
-            [{ text: " Main Menu", callback_data: "verify_channels" }]
-          ]
-        }
+          `👥 <b>REFER & EARN</b>\n` +
+          `━━━━━━━━━━━━━━━\n` +
+          `⭐ <b>Points:</b> <code>${p}</code>\n` +
+          `🎯 <b>Next:</b> ${escapeHtml(nextGoalText)}\n\n` +
+          `2 pts = Bronze ₹49\n` +
+          `3 pts = Silver ₹99\n` +
+          `5 pts = Gold ₹199\n` +
+          `10 pts = Dev ₹399\n` +
+          `15 pts = Unlimited ₹499\n\n` +
+          `🔗 <b>Invite Link:</b>\n<code>${escapeHtml(shareLink)}</code>`,
+        parse_mode: "HTML",
+        reply_markup: referKeyboard
       });
     } else if (data === "redeem_by_points") {
       if (!user.uid) {
         user.awaitingUid = true;
         await tg("sendMessage", {
           chat_id: chatId,
-          text:
-            `   *RaptorPay UID*  *Email*             `,
-          parse_mode: "Markdown",
-          reply_markup: mainMenuKeyboard
+          text: `⚠️ Send your <b>RaptorPay UID</b> or <b>Email</b> first.`,
+          parse_mode: "HTML",
+          reply_markup: backOnlyKeyboard
         });
         return res.status(200).json({ ok: true });
       }
@@ -427,10 +468,11 @@ export default async function handler(req, res) {
         await tg("sendMessage", {
           chat_id: chatId,
           text:
-            ` *   *\n\n` +
-            `  \`${user.points}\`      *2 *   Bronze (49 / 30 days)  `,
-          parse_mode: "Markdown",
-          reply_markup: mainMenuKeyboard
+            `❌ <b>NOT ENOUGH POINTS</b>\n` +
+            `━━━━━━━━━━━━━━━\n` +
+            `You have <code>${user.points}</code> pts. Need at least <b>2 pts</b> for Bronze ₹49.`,
+          parse_mode: "HTML",
+          reply_markup: backOnlyKeyboard
         });
         return res.status(200).json({ ok: true });
       }
@@ -451,65 +493,79 @@ export default async function handler(req, res) {
         from: cq.from,
         uid: user.uid,
         membershipTitle: unlockedPlan.title,
-        statusText: `Points Redeemed (${user.points} pts)  +${bonusCredits} Credits  Synced`
+        statusText: `Redeemed (${user.points} pts) • +${bonusCredits} Cr • ${fbRes.ok ? "Synced" : "Pending"}`
       });
 
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          ` * MEMBERSHIP UNLOCKED BY POINTS * \n` +
-          `\n` +
-          ` *Plan:* ${unlockedPlan.title}\n` +
-          ` *Code:* \`${unlockedPlan.code}\`\n` +
-          ` *Wallet Credit:* +${bonusCredits} Credits${fbRes.ok ? " (will be added to your RaptorPay account)" : ""}\n` +
-          ` *Message:*   *RaptorPay Giveaway Bot*    `,
-        parse_mode: "Markdown",
-        reply_markup: mainMenuKeyboard
+          `🎉 <b>PLAN UNLOCKED</b>\n` +
+          `━━━━━━━━━━━━━━━\n` +
+          `👑 <b>Plan:</b> ${escapeHtml(unlockedPlan.title)}\n` +
+          `🎟️ <b>Code:</b> <code>${escapeHtml(unlockedPlan.code)}</code>\n` +
+          `💰 <b>Credits:</b> +${bonusCredits}${fbRes.ok ? " (added to account)" : ""}`,
+        parse_mode: "HTML",
+        reply_markup: backOnlyKeyboard
       });
     } else if (data === "plans_points") {
+      // Only membership options + Apply Now + Back
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          ` *RAPTOR PAY MEMBERSHIP PLANS (30 DAYS)*\n` +
-          `\n` +
-          ` *Bronze (49 / 30 days)*  *2 Points*\n` +
-          `  ${PLANS.p49.benefits.join("  ")}\n\n` +
-          ` *Silver (99 / 30 days)*  *3 Points*\n` +
-          `  ${PLANS.p99.benefits.join("  ")}\n\n` +
-          ` *Gold (199 / 30 days)*  *5 Points* (First 50 Users Offer)\n` +
-          `  ${PLANS.p199.benefits.join("  ")}\n\n` +
-          ` *Developer (399 / 30 days)*  *10 Points*\n` +
-          `  ${PLANS.p399.benefits.join("  ")}\n\n` +
-          ` *Unlimited (499 / 30 days)*  *15 Points*\n` +
-          `  ${PLANS.p499.benefits.join(" | ")}\n\n` +
-          `   *  10 * ()  `,
-        parse_mode: "Markdown",
-        reply_markup: mainMenuKeyboard
+          `👑 <b>MEMBERSHIP PLANS (30D)</b>\n` +
+          `━━━━━━━━━━━━━━━\n` +
+          `Select a plan below:`,
+        parse_mode: "HTML",
+        reply_markup: membershipKeyboard
+      });
+    } else if (data?.startsWith("select_plan_")) {
+      const planKey = data.replace("select_plan_", "");
+      const selectedPlan = PLANS[planKey];
+      if (!selectedPlan) {
+        await tg("sendMessage", {
+          chat_id: chatId,
+          text: "⚠️ Invalid plan selected.",
+          parse_mode: "HTML",
+          reply_markup: backOnlyKeyboard
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text:
+          `💎 <b>${escapeHtml(selectedPlan.title)}</b>\n` +
+          `━━━━━━━━━━━━━━━\n` +
+          `⭐ <b>Points Req:</b> <code>${selectedPlan.pointsRequired}</code>\n` +
+          `🎟️ <b>Code:</b> <code>${escapeHtml(selectedPlan.code)}</code>\n` +
+          `✨ <b>Perks:</b> ${escapeHtml(selectedPlan.benefits.join(" • "))}`,
+        parse_mode: "HTML",
+        reply_markup: backOnlyKeyboard
       });
     } else if (data === "how_it_works") {
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          ` *HOW TO USE  RAPTOR PAY GIVEAWAY BOT*\n` +
-          `\n` +
-          `1 *Verify:*      *Verify & Unlock RaptorPay* \n` +
-          `2 *UID / Email & Membership:*  *RaptorPay UID*  *Email*   ,  ,   *  10 * ()    \n` +
-          `3 *Points (Lifetime):*\n` +
-          `    2 Points = Bronze (49 / 30 days)\n` +
-          `    3 Points = Silver (99 / 30 days)\n` +
-          `    5 Points = Gold (199 / 30 days)\n` +
-          `    10 Points = Developer (399 / 30 days)\n` +
-          `    15 Points = Unlimited (499 / 30 days)\n` +
-          `4 *Open RaptorPay:* ${APP_URL}`,
-        parse_mode: "Markdown",
-        reply_markup: mainMenuKeyboard
+          `❓ <b>HOW IT WORKS</b>\n` +
+          `━━━━━━━━━━━━━━━\n` +
+          `1. Join channels & verify\n` +
+          `2. Send UID / Email to claim\n` +
+          `3. Earn points via referrals:\n` +
+          `   2=Bronze | 3=Silver | 5=Gold\n` +
+          `   10=Dev | 15=Unlimited\n` +
+          `4. Get 2–10 bonus credits`,
+        parse_mode: "HTML",
+        reply_markup: backOnlyKeyboard
       });
     } else if (data === "contact_support") {
       await tg("sendMessage", {
         chat_id: chatId,
-        text: " *Contact Support*\n\n     ",
-        parse_mode: "Markdown",
-        reply_markup: mainMenuKeyboard
+        text:
+          `💬 <b>SUPPORT</b>\n` +
+          `━━━━━━━━━━━━━━━\n` +
+          `Contact admin for help.`,
+        parse_mode: "HTML",
+        reply_markup: backOnlyKeyboard
       });
     }
 
@@ -534,16 +590,16 @@ export default async function handler(req, res) {
           await tg("sendMessage", {
             chat_id: refId,
             text:
-              ` *   !*\n` +
-              `  : \`${refUser.points}\``,
-            parse_mode: "Markdown"
+              `🎉 <b>+1 Referral Point</b>\n` +
+              `⭐ <b>Total Points:</b> <code>${refUser.points}</code>`,
+            parse_mode: "HTML"
           });
         }
       }
 
       await sendJoinGate(
         chatId,
-        ` *RAPTOR PAY GIVEAWAY BOT*    !\n1 Month Plans: Bronze 49 | Silver 99 | Gold 199 | Developer 399 | Unlimited 499`
+        `Welcome to RAPTOR PAY Giveaway!\n30D Plans: ₹49 | ₹99 | ₹199 | ₹399 | ₹499`
       );
       return res.status(200).json({ ok: true });
     }
@@ -556,11 +612,11 @@ export default async function handler(req, res) {
         await tg("sendMessage", {
           chat_id: chatId,
           text:
-            ` *UID / Email      !*\n` +
-            `\n` +
-            `\`${cleanInput}\`      ,    `,
-          parse_mode: "Markdown",
-          reply_markup: mainMenuKeyboard
+            `⚠️ <b>ALREADY USED</b>\n` +
+            `━━━━━━━━━━━━━━━\n` +
+            `<code>${escapeHtml(cleanInput)}</code> has already claimed. Try another UID / Email.`,
+          parse_mode: "HTML",
+          reply_markup: backOnlyKeyboard
         });
         return res.status(200).json({ ok: true });
       }
@@ -602,38 +658,31 @@ export default async function handler(req, res) {
         from: msg.from,
         uid: cleanInput,
         membershipTitle: assignedPlan.title,
-        statusText: `Applied via Giveaway Bot  +${credits} Credits  ${fbSync.ok ? "Synced" : "Pending"}`
+        statusText: `Claimed • +${credits} Cr • ${fbSync.ok ? "Synced" : "Pending"}`
       });
 
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          ` * RAPTOR PAY MEMBERSHIP APPLIED * \n` +
-          `\n` +
-          ` *Message:*   *RaptorPay Giveaway Bot*    \n` +
-          ` *RaptorPay UID / Email:* \`${cleanInput}\`\n` +
-          ` *Plan:* ${assignedPlan.title}\n` +
-          ` *Code:* \`${assignedPlan.code}\`\n` +
-          ` *Wallet Credits:* +${credits} Credits${fbSync.ok ? " (will be added to your RaptorPay account)" : ""}\n` +
-          ` *Notification:*  RaptorPay          \n\n` +
-          ` *:* ${assignedPlan.benefits.join("  ")}`,
-        parse_mode: "Markdown",
-        reply_markup: mainMenuKeyboard
+          `🎉 <b>MEMBERSHIP APPLIED</b>\n` +
+          `━━━━━━━━━━━━━━━\n` +
+          `💳 <b>UID / Email:</b> <code>${escapeHtml(cleanInput)}</code>\n` +
+          `👑 <b>Plan:</b> ${escapeHtml(assignedPlan.title)}\n` +
+          `🎟️ <b>Code:</b> <code>${escapeHtml(assignedPlan.code)}</code>\n` +
+          `💰 <b>Credits:</b> +${credits}${fbSync.ok ? " (synced to account)" : ""}\n` +
+          `✨ <b>Perks:</b> ${escapeHtml(assignedPlan.benefits.join(" • "))}`,
+        parse_mode: "HTML",
+        reply_markup: backOnlyKeyboard
       });
       return res.status(200).json({ ok: true });
     }
 
     if (!user.joinedDone) {
-      await sendJoinGate(chatId, "       *Verify & Unlock RaptorPay* ");
+      await sendJoinGate(chatId, "🔒 Join channels and tap Verify & Unlock.");
     } else {
-      await tg("sendMessage", {
-        chat_id: chatId,
-        text: "     RaptorPay     ",
-        parse_mode: "Markdown",
-        reply_markup: mainMenuKeyboard
-      });
+      await sendMainMenu(chatId, user);
     }
   }
 
   return res.status(200).json({ ok: true });
-      }
+}
