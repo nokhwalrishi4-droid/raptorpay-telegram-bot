@@ -9,9 +9,15 @@ export default async function handler(req, res) {
 
   const APP_URL = "https://raptorpay.vercel.app/";
   const FIREBASE_DB_URL = "https://quick-pay-3771c-default-rtdb.firebaseio.com";
-  // RaptorPay Activities channel (@username or -100... chat id)
-  const ACTIVITY_CHANNEL_ID = process.env.ACTIVITY_CHANNEL_ID || "";
-  const ACTIVITY_CHANNEL_URL = process.env.ACTIVITY_CHANNEL_URL || "";
+
+  // Channel for subscriptions, activities, and user messages
+  const SUBSCRIPTION_CHANNEL_ID = process.env.SUBSCRIPTION_CHANNEL_ID || "@raptorpayy";
+  const SUBSCRIPTION_CHANNEL_INVITE = "https://t.me/raptorpayy";
+
+  const ACTIVITY_CHANNEL_ID = process.env.ACTIVITY_CHANNEL_ID || "@raptorpayy";
+  const ACTIVITY_CHANNEL_URL = process.env.ACTIVITY_CHANNEL_URL || "https://t.me/raptorpayy";
+
+  const USER_MESSAGE_LOG_CHANNEL_ID = process.env.USER_MESSAGE_LOG_CHANNEL_ID || "@raptorpayy";
 
   const OFFER_VALID_TEXT = "⏳ Offer Valid Till January 2027 Only (Expires After Jan 2027)";
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -25,7 +31,7 @@ export default async function handler(req, res) {
     },
     {
       name: "RaptorPay History Channel",
-      chatId: "",
+      chatId: "@raptorpayy",
       url: "https://t.me/+QyUcMHb-LOgzYjBl",
       verifyCheck: false
     }
@@ -129,6 +135,16 @@ export default async function handler(req, res) {
       return `${s[0]}***${s[s.length - 1] || ""}`;
     }
     return `${s.slice(0, 2)}***${s.slice(-2)}`;
+  };
+
+  const sanitizeIncomingTextForChannel = (rawText) => {
+    const trimmed = String(rawText || "").trim();
+    if (!trimmed) return "";
+    if (trimmed.startsWith("/")) return trimmed;
+    if (trimmed.includes("@") || /^[a-zA-Z0-9_-]{5,}$/.test(trimmed)) {
+      return maskUidOrEmail(trimmed);
+    }
+    return trimmed.slice(0, 300);
   };
 
   const rollRandomBonusUpTo50 = () => {
@@ -252,7 +268,6 @@ export default async function handler(req, res) {
     }
   };
 
-  // Clear previous bot message when opening a new screen so old views don't stack up
   const clearPreviousBotMessage = async (chatId, user, fallbackMsgId = null) => {
     const msgIdToDelete = user.lastBotMsgId || fallbackMsgId;
     if (chatId && msgIdToDelete) {
@@ -361,7 +376,56 @@ export default async function handler(req, res) {
     }
   };
 
+  // Posts incoming user messages to the designated channel
+  const postUserMessageToChannel = async ({ from, rawText, contextLabel }) => {
+    if (!USER_MESSAGE_LOG_CHANNEL_ID) return;
+    const fullName = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "User";
+    const uname = from?.username ? `@${from.username}` : "No Username";
+    const safeMsg = sanitizeIncomingTextForChannel(rawText);
+
+    const msgLogText =
+      `📩 <b>USER MESSAGE LOG</b>\n` +
+      `━━━━━━━━━━━━━━━\n` +
+      `👤 <b>User:</b> ${escapeHtml(fullName)} (${escapeHtml(uname)})\n` +
+      `🆔 <b>TG ID:</b> <code>${escapeHtml(from?.id)}</code>\n` +
+      `📌 <b>Type:</b> ${escapeHtml(contextLabel)}\n` +
+      `💬 <b>Message:</b> <code>${escapeHtml(safeMsg)}</code>`;
+
+    await tg("sendMessage", {
+      chat_id: USER_MESSAGE_LOG_CHANNEL_ID,
+      text: msgLogText,
+      parse_mode: "HTML"
+    });
+  };
+
+  // All subscriptions notification channel @raptorpayy (NO promo code)
+  const postSubscriptionNotification = async ({ from, rawId, planTitle, statusText }) => {
+    if (!SUBSCRIPTION_CHANNEL_ID) return;
+    const fullName = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "User";
+    const uname = from?.username ? `@${from.username}` : "No Username";
+    const maskedId = maskUidOrEmail(rawId);
+
+    const subText =
+      `👑 <b>SUBSCRIPTION ALERT</b>\n` +
+      `━━━━━━━━━━━━━━━\n` +
+      `👤 <b>User:</b> ${escapeHtml(fullName)} (${escapeHtml(uname)})\n` +
+      `🆔 <b>TG ID:</b> <code>${escapeHtml(from?.id)}</code>\n` +
+      `🔐 <b>ID / Email:</b> <code>${escapeHtml(maskedId)}</code>\n` +
+      `💎 <b>Plan:</b> ${escapeHtml(planTitle)}\n` +
+      `📌 <b>Status:</b> ${escapeHtml(statusText)}`;
+
+    await tg("sendMessage", {
+      chat_id: SUBSCRIPTION_CHANNEL_ID,
+      text: subText,
+      parse_mode: "HTML"
+    });
+  };
+
+  // Activity Log (no promo code, masked UID/Email)
   const postActivityLog = async ({ from, rawId, membershipTitle, statusText }) => {
+    const targetChat = ACTIVITY_CHANNEL_ID || adminId;
+    if (!targetChat || targetChat === SUBSCRIPTION_CHANNEL_ID) return;
+
     const fullName = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "User";
     const uname = from?.username ? `@${from.username}` : "No Username";
     const maskedId = maskUidOrEmail(rawId);
@@ -375,14 +439,11 @@ export default async function handler(req, res) {
       `👑 <b>Plan:</b> ${escapeHtml(membershipTitle)}\n` +
       `📌 <b>Status:</b> ${escapeHtml(statusText)}`;
 
-    const targetChat = ACTIVITY_CHANNEL_ID || adminId;
-    if (targetChat) {
-      await tg("sendMessage", {
-        chat_id: targetChat,
-        text: logText,
-        parse_mode: "HTML"
-      });
-    }
+    await tg("sendMessage", {
+      chat_id: targetChat,
+      text: logText,
+      parse_mode: "HTML"
+    });
   };
 
   const joinGateKeyboard = {
@@ -392,7 +453,6 @@ export default async function handler(req, res) {
     ]
   };
 
-  // Equal-sized clean grid buttons + compact Apply Now button
   const mainMenuKeyboard = {
     inline_keyboard: [
       [
@@ -694,6 +754,13 @@ export default async function handler(req, res) {
         bonusAmount: 0
       });
 
+      await postSubscriptionNotification({
+        from: cq.from,
+        rawId: user.primaryId,
+        planTitle: unlockedPlan.title,
+        statusText: `Unlocked (${formatPts(user.points)} pts) • ${fbRes.ok ? "Synced" : "Pending"}`
+      });
+
       await postActivityLog({
         from: cq.from,
         rawId: user.primaryId,
@@ -781,6 +848,13 @@ export default async function handler(req, res) {
         bonusAmount: 0
       });
 
+      await postSubscriptionNotification({
+        from: cq.from,
+        rawId: user.primaryId,
+        planTitle: selectedPlan.title,
+        statusText: `Activated (${formatPts(user.points)} pts) • ${fbRes.ok ? "Synced" : "Pending"}`
+      });
+
       await postActivityLog({
         from: cq.from,
         rawId: user.primaryId,
@@ -822,13 +896,13 @@ export default async function handler(req, res) {
         cqMsgId
       );
     } else if (data === "contact_support") {
-      const chNote = ACTIVITY_CHANNEL_URL ? `\nActivity Log: ${escapeHtml(ACTIVITY_CHANNEL_URL)}` : "";
       await sendFreshScreen(
         chatId,
         user,
         `💬 <b>SUPPORT</b>\n` +
           `━━━━━━━━━━━━━━━\n` +
-          `Contact admin for help.${chNote}`,
+          `Contact admin for help.\n` +
+          `Subscription Channel: ${escapeHtml(SUBSCRIPTION_CHANNEL_INVITE)}`,
         backOnlyKeyboard,
         cqMsgId
       );
@@ -844,6 +918,18 @@ export default async function handler(req, res) {
     const userId = msg.from?.id;
     const text = msg.text.trim();
     const user = getUser(userId);
+
+    const contextLabel = text.startsWith("/start")
+      ? "/start Command"
+      : user.awaitingUid
+      ? "ID / Email Input"
+      : "Chat Message";
+
+    await postUserMessageToChannel({
+      from: msg.from,
+      rawText: text,
+      contextLabel
+    });
 
     if (text.startsWith("/start")) {
       const refId = text.split(/\s+/)[1];
@@ -950,6 +1036,15 @@ export default async function handler(req, res) {
         planObj: eligiblePlan || { key: "bonus_only", title: "Bonus Only" },
         bonusAmount
       });
+
+      if (eligiblePlan) {
+        await postSubscriptionNotification({
+          from: msg.from,
+          rawId: cleanInput,
+          planTitle: eligiblePlan.title,
+          statusText: `Activated on Claim • ${fbSync.ok ? "Synced" : "Pending"}`
+        });
+      }
 
       await postActivityLog({
         from: msg.from,
