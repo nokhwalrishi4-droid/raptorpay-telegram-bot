@@ -1,49 +1,67 @@
 export default async function handler(req, res) {
   if (req.method !== "POST") {
-    return res.status(200).send("⚡ RaptorPay Bot Webhook Active");
+    return res.status(200).send("⚡ RAPTOR PAY Premium Bot Active");
   }
 
   const token = process.env.BOT_TOKEN || "9046788234:AAFpk-zQwTTV0_6PrIeo8MceuQSA8hY-TxQ";
   const adminId = process.env.ADMIN_ID || "5358005527";
   const botUsername = "raptorpayy_bot";
 
-  // मुख्य अनिवार्य चैनल (ऑटोमैटिक जॉइन चेक के लिए)
-  const MAIN_CHANNEL = {
-    name: "RaptorPay Official",
-    username: "@raptorpay",
-    url: "https://t.me/raptorpay"
-  };
-
-  // प्राइवेट हिस्ट्री चैनल लिंक
-  const PRIVATE_HISTORY_CHANNEL = {
-    name: "RaptorPay History Channel",
-    url: "https://t.me/+QyUcMHb-LOgzYjBl"
-  };
-
-  // सिंगल-यूज 1,000 यूजर माइलस्टोन कोड पूल
-  const CODE_POOL = [
-    "RP1000-ALPHA-01",
-    "RP1000-BETA-02",
-    "RP1000-GAMMA-03",
-    "RP1000-DELTA-04",
-    "RP1000-OMEGA-05"
+  // यहाँ अपने दोनों चैनलों की जानकारी सेट करें:
+  // - पब्लिक चैनल के लिए chatId में "@username" दें (जैसे "@raptorpay")
+  // - प्राइवेट चैनल के लिए chatId में "-100..." वाली Chat ID दें (जब तक ID न हो, verifyCheck: false रखें ताकि अनावश्यक फेल न दिखाए)
+  const CHANNELS = [
+    {
+      name: "RaptorPay Main Channel",
+      chatId: "@raptorpay",
+      url: "https://t.me/raptorpay",
+      verifyCheck: true
+    },
+    {
+      name: "RaptorPay History Channel",
+      chatId: "", // यहाँ प्राइवेट चैनल की -100... Chat ID डालें और verifyCheck: true करें
+      url: "https://t.me/+QyUcMHb-LOgzYjBl",
+      verifyCheck: false
+    }
   ];
 
-  // यहाँ अपनी कस्टम/मैन्युअल ट्रांजैक्शन हिस्ट्री कभी भी अपडेट कर सकते हैं
-  const CUSTOM_TRANSACTION_HISTORY = [
-    "🟢 #TXN9041 | ₹199 Giveaway Benefit | Verified | Today",
-    "🟢 #TXN9038 | ₹99 Cashback Pass | Credited | Yesterday",
-    "🟡 #TXN9032 | 1,000 Milestone Batch | Active | Recent"
+  // ₹499 सब्सक्रिप्शन गिवअवे कोड पूल (सिंगल-यूज)
+  const SUBSCRIPTION_CODES_499 = [
+    "RP499-VIP-9001",
+    "RP499-VIP-9002",
+    "RP499-VIP-9003",
+    "RP499-VIP-9004",
+    "RP499-VIP-9005"
   ];
 
-  globalThis.__raptorState = globalThis.__raptorState || {
-    userCodes: {},
-    usedCodes: new Set(),
-    referrals: {},
-    referredBy: {},
-    supportWaiting: new Set()
+  // क्लेम कोड पूल (सिंगल-यूज)
+  const CLAIM_CODES = [
+    "RP-GIFT-101",
+    "RP-GIFT-102",
+    "RP-GIFT-103",
+    "RP-GIFT-104",
+    "RP-GIFT-105"
+  ];
+
+  globalThis.__raptorPremiumState = globalThis.__raptorPremiumState || {
+    users: {}, // userId -> { points, claimedCode, sub499Code, referredBy }
+    usedClaimCodes: new Set(),
+    usedSubCodes: new Set()
   };
-  const state = globalThis.__raptorState;
+  const db = globalThis.__raptorPremiumState;
+
+  const getUser = (userId) => {
+    const id = String(userId);
+    if (!db.users[id]) {
+      db.users[id] = {
+        points: 0,
+        claimedCode: null,
+        sub499Code: null,
+        referredBy: null
+      };
+    }
+    return db.users[id];
+  };
 
   const tg = async (method, payload) => {
     try {
@@ -54,7 +72,7 @@ export default async function handler(req, res) {
       });
       return await response.json();
     } catch (err) {
-      console.error(`Telegram API error (${method}):`, err);
+      console.error(`Telegram error (${method}):`, err);
       return { ok: false };
     }
   };
@@ -62,65 +80,92 @@ export default async function handler(req, res) {
   const mainMenu = {
     inline_keyboard: [
       [
-        { text: "🎁 Claim Code", callback_data: "claim_code" },
-        { text: "✅ Verify / Channels", callback_data: "verify_channels" }
+        { text: "📢 Join Channels", callback_data: "join_channels" },
+        { text: "🎁 Claim Code", callback_data: "claim_code" }
       ],
       [
-        { text: "👥 Refer & Unlock", callback_data: "refer_unlock" },
-        { text: "📜 Transaction History", callback_data: "tx_history" }
+        { text: "🤝 Share & Earn", callback_data: "share_earn" },
+        { text: "📖 How It Works", callback_data: "how_it_works" }
       ],
       [
-        { text: "📖 How It Works", callback_data: "how_it_works" },
         { text: "📞 Contact Support", callback_data: "contact_support" }
       ]
     ]
   };
 
-  const isMainChannelJoined = async (userId) => {
-    const checkRes = await tg("getChatMember", {
-      chat_id: MAIN_CHANNEL.username,
-      user_id: userId
-    });
-    const status = checkRes?.result?.status;
-    return ["creator", "administrator", "member", "restricted"].includes(status);
+  const verifyChannels = async (userId) => {
+    const missing = [];
+    const verified = [];
+
+    for (const ch of CHANNELS) {
+      if (!ch.verifyCheck || !ch.chatId) {
+        verified.push(ch);
+        continue;
+      }
+
+      const resData = await tg("getChatMember", {
+        chat_id: ch.chatId,
+        user_id: userId
+      });
+
+      const status = resData?.result?.status;
+      const joined = ["creator", "administrator", "member", "restricted"].includes(status);
+
+      if (joined) {
+        verified.push(ch);
+      } else {
+        missing.push(ch);
+      }
+    }
+
+    return {
+      allJoined: missing.length === 0,
+      missing,
+      verified
+    };
   };
 
-  const assignSingleUseCode = (userId) => {
-    const uid = String(userId);
-    if (state.userCodes[uid]) {
-      return { alreadyClaimed: true, code: state.userCodes[uid] };
-    }
-    const availableCode = CODE_POOL.find((c) => !state.usedCodes.has(c));
-    if (!availableCode) {
-      return { alreadyClaimed: false, code: null };
-    }
-    state.usedCodes.add(availableCode);
-    state.userCodes[uid] = availableCode;
-    return { alreadyClaimed: false, code: availableCode };
-  };
+  const sendJoinScreen = async (chatId, userId, customNote = "") => {
+    const statusCheck = await verifyChannels(userId);
+    const buttons = CHANNELS.map((ch) => [{ text: `➕ Join ${ch.name}`, url: ch.url }]);
+    buttons.push([{ text: "✅ Verify Join Status", callback_data: "verify_join" }]);
+    buttons.push([{ text: "🏠 Main Menu", callback_data: "main_menu" }]);
 
-  const sendJoinPrompt = async (chatId, reasonText) => {
+    const statusLines = CHANNELS.map((ch) => {
+      if (!ch.verifyCheck || !ch.chatId) {
+        return `• *${ch.name}:* Link Ready 🔗`;
+      }
+      const isMissing = statusCheck.missing.some((m) => m.name === ch.name);
+      return isMissing
+        ? `• *${ch.name}:* ❌ Not Joined`
+        : `• *${ch.name}:* ✅ Joined`;
+    }).join("\n");
+
     await tg("sendMessage", {
       chat_id: chatId,
       text:
-        `🔒 *चैनल वेरिफिकेशन ज़रूरी है*\n\n` +
-        `${reasonText}\n\n` +
-        `1️⃣ पहले *${MAIN_CHANNEL.name}* जॉइन करें।\n` +
-        `2️⃣ फिर *Check Again* दबाएं।`,
+        `⚡ *RAPTOR PAY • CHANNEL VERIFICATION*\n` +
+        `━━━━━━━━━━━━━━━━━━━━\n` +
+        `${customNote ? `${customNote}\n\n` : ""}` +
+        `*चैनल स्टेटस:*\n${statusLines}\n\n` +
+        `1️⃣ ऊपर दिए गए बटन से चैनल जॉइन करें।\n` +
+        `2️⃣ जॉइन करने के बाद *✅ Verify Join Status* दबाएं।`,
       parse_mode: "Markdown",
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: `📢 Join ${MAIN_CHANNEL.name}`, url: MAIN_CHANNEL.url }],
-          [{ text: "🔄 Check Again", callback_data: "verify_channels" }],
-          [{ text: "🏠 Main Menu", callback_data: "main_menu" }]
-        ]
-      }
+      reply_markup: { inline_keyboard: buttons }
     });
+  };
+
+  const pickSingleUseCode = (pool, usedSet, existingCode) => {
+    if (existingCode) return { code: existingCode, alreadyIssued: true };
+    const nextCode = pool.find((c) => !usedSet.has(c));
+    if (!nextCode) return { code: null, alreadyIssued: false };
+    usedSet.add(nextCode);
+    return { code: nextCode, alreadyIssued: false };
   };
 
   const body = req.body || {};
 
-  // 1. Inline बटन क्लिक (Callback Query)
+  // 1. बटन क्लिक (Callback Query)
   if (body.callback_query) {
     const cq = body.callback_query;
     const chatId = cq.message?.chat?.id;
@@ -133,93 +178,102 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
 
+    const user = getUser(userId);
+
     if (data === "main_menu") {
       await tg("sendMessage", {
         chat_id: chatId,
-        text: "⚡ *RAPTOR PAY — 1,000 User Giveaway Hub*\n\n✨ नीचे दिए गए बटनों से अपना रिवॉर्ड और फीचर्स एक्सेस करें:",
+        text:
+          `⚡ *RAPTOR PAY PREMIUM HUB*\n` +
+          `━━━━━━━━━━━━━━━━━━━━\n` +
+          `🎯 *आपके पॉइंट्स:* \`${user.points} / 5\`\n` +
+          `💎 *₹499 Subscription Reward:* ${user.sub499Code ? `\`${user.sub499Code}\`` : "5 शेयर पर अनलॉक"}\n\n` +
+          `नीचे दिए गए प्रीमियम विकल्प चुनें:`,
         parse_mode: "Markdown",
         reply_markup: mainMenu
       });
-    } else if (data === "verify_channels") {
-      const joined = await isMainChannelJoined(userId);
-      if (joined) {
+    } else if (data === "join_channels" || data === "verify_join") {
+      const check = await verifyChannels(userId);
+      if (check.allJoined) {
         await tg("sendMessage", {
           chat_id: chatId,
           text:
-            `✅ *चैनल वेरिफिकेशन सफल!*\n\n` +
-            `• *Main Channel:* ${MAIN_CHANNEL.name} (Verified ✓)\n` +
-            `• *History Channel:* ${PRIVATE_HISTORY_CHANNEL.url}\n\n` +
-            `🎁 अब आप *Claim Code* दबाकर अपना कोड ले सकते हैं।`,
+            `✅ *वेरिफिकेशन सफल!*\n` +
+            `━━━━━━━━━━━━━━━━━━━━\n` +
+            `आपने सभी जरूरी चैनल सफलतापूर्वक जॉइन कर लिए हैं।\n\n` +
+            `अब आप *🎁 Claim Code* या *🤝 Share & Earn* का इस्तेमाल कर सकते हैं।`,
           parse_mode: "Markdown",
           reply_markup: mainMenu
         });
       } else {
-        await sendJoinPrompt(
+        await sendJoinScreen(
           chatId,
-          `आपने अभी तक *${MAIN_CHANNEL.name}* (${MAIN_CHANNEL.username}) जॉइन नहीं किया है।`
+          userId,
+          "⚠️ अभी सभी जरूरी चैनलों की जॉइनिंग कन्फर्म नहीं हुई है।"
         );
       }
     } else if (data === "claim_code") {
-      const joined = await isMainChannelJoined(userId);
-      if (!joined) {
-        await sendJoinPrompt(
+      const check = await verifyChannels(userId);
+      if (!check.allJoined) {
+        await sendJoinScreen(
           chatId,
-          `कोड अनलॉक करने से पहले *${MAIN_CHANNEL.name}* जॉइन करना अनिवार्य है।`
+          userId,
+          "🔒 *Claim Code* अनलॉक करने से पहले चैनल जॉइन करके वेरिफाई करें।"
         );
         return res.status(200).json({ ok: true });
       }
 
-      const result = assignSingleUseCode(userId);
-      if (!result.code) {
+      const resCode = pickSingleUseCode(CLAIM_CODES, db.usedClaimCodes, user.claimedCode);
+      if (!resCode.code) {
         await tg("sendMessage", {
           chat_id: chatId,
-          text: "⚠️ *कोड समाप्त*\n\nफिलहाल सभी उपलब्ध कोड जारी हो चुके हैं। नए बैच के लिए अपडेट का इंतज़ार करें।",
-          parse_mode: "Markdown",
-          reply_markup: mainMenu
-        });
-      } else if (result.alreadyClaimed) {
-        await tg("sendMessage", {
-          chat_id: chatId,
-          text:
-            `🎟️ *आपका पहले से जारी सिंगल-यूज कोड*\n\n` +
-            `\`${result.code}\`\n\n` +
-            `⚠️ *नोट:* प्रत्येक यूजर को सिर्फ एक ही कोड मिलता है।`,
+          text: "⚠️ फिलहाल सभी क्लेम कोड जारी हो चुके हैं। नए बैच के लिए अपडेट देखें।",
           parse_mode: "Markdown",
           reply_markup: mainMenu
         });
       } else {
+        user.claimedCode = resCode.code;
         await tg("sendMessage", {
           chat_id: chatId,
           text:
-            `🎉 *बधाई हो! आपका सिंगल-यूज कोड तैयार है*\n\n` +
-            `🔑 *Code:* \`${result.code}\`\n` +
-            `📜 *History Channel:* ${PRIVATE_HISTORY_CHANNEL.url}\n\n` +
-            `इसे कॉपी करें और RaptorPay में इस्तेमाल करें।`,
+            `${resCode.alreadyIssued ? "🎟️ *आपका जारी किया गया कोड*" : "🎉 *नया सिंगल-यूज कोड तैयार*"}\n` +
+            `━━━━━━━━━━━━━━━━━━━━\n` +
+            `🔑 *Code:* \`${resCode.code}\`\n` +
+            `📱 *कहाँ डालें:* RaptorPay ऐप के *Subscription Code Giveaway* में\n` +
+            `💳 *बेनिफिट:* सबमिट करते ही सब्सक्रिप्शन लाइव + मुख्य वॉलेट में *अप टू 20 क्रेडिट*।`,
           parse_mode: "Markdown",
           reply_markup: mainMenu
         });
       }
-    } else if (data === "refer_unlock") {
-      const refCount = state.referrals[String(userId)] || 0;
-      const inviteLink = `https://t.me/${botUsername}?start=${userId}`;
+    } else if (data === "share_earn") {
+      const shareLink = `https://t.me/${botUsername}?start=${userId}`;
+      let subStatusLine = `🔒 *₹499 Subscription Code:* ${5 - user.points} शेयर और बाकी हैं`;
+
+      if (user.points >= 5) {
+        const subRes = pickSingleUseCode(
+          SUBSCRIPTION_CODES_499,
+          db.usedSubCodes,
+          user.sub499Code
+        );
+        if (subRes.code) {
+          user.sub499Code = subRes.code;
+          subStatusLine =
+            `🏆 *₹499 Subscription Unlocked!*\n` +
+            `🎟️ *Subscription Code:* \`${subRes.code}\`\n` +
+            `ऐप के *Subscription Code Giveaway* में पेस्ट करें (सब्सक्रिप्शन लाइव + *अप टू 20 क्रेडिट* वॉलेट में)।`;
+        }
+      }
+
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          `👥 *Refer & Unlock*\n\n` +
-          `• *आपके रेफरल:* ${refCount}\n` +
-          `• *आपका रेफरल लिंक:*\n\`${inviteLink}\`\n\n` +
-          `इस लिंक को दोस्तों के साथ शेयर करें और रिवॉर्ड अनलॉक करें।`,
-        parse_mode: "Markdown",
-        reply_markup: mainMenu
-      });
-    } else if (data === "tx_history") {
-      const listText = CUSTOM_TRANSACTION_HISTORY.join("\n");
-      await tg("sendMessage", {
-        chat_id: chatId,
-        text:
-          `📜 *Transaction History*\n\n` +
-          `${listText}\n\n` +
-          `🔒 *Private History Channel:*\n${PRIVATE_HISTORY_CHANNEL.url}`,
+          `🤝 *SHARE & EARN*\n` +
+          `━━━━━━━━━━━━━━━━━━━━\n` +
+          `• *1 शेयर = 1 पॉइंट*\n` +
+          `• *5 पॉइंट = ₹499 ऐप सब्सक्रिप्शन कोड*\n` +
+          `• *वर्तमान पॉइंट्स:* \`${user.points} / 5\`\n\n` +
+          `${subStatusLine}\n\n` +
+          `🔗 *आपका शेयर लिंक:*\n\`${shareLink}\``,
         parse_mode: "Markdown",
         reply_markup: mainMenu
       });
@@ -227,18 +281,20 @@ export default async function handler(req, res) {
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          `📖 *How It Works*\n\n` +
-          `1️⃣ *${MAIN_CHANNEL.name}* जॉइन करें और *Verify / Channels* से चेक करें।\n` +
-          `2️⃣ *Claim Code* दबाकर अपना सिंगल-यूज कोड कॉपी करें।\n` +
-          `3️⃣ *Refer & Unlock* से लिंक शेयर करें और *Transaction History* में अपडेट देखें।`,
+          `📖 *HOW IT WORKS — RAPTOR PAY*\n` +
+          `━━━━━━━━━━━━━━━━━━━━\n` +
+          `1️⃣ *Join Channels:* दिए गए चैनलों को जॉइन करें और *Verify Join Status* दबाएं।\n` +
+          `2️⃣ *Share & Earn:* अपना लिंक शेयर करें। हर 1 शेयर पर *1 पॉइंट* मिलेगा।\n` +
+          `3️⃣ *5 Points = ₹499 Subscription:* 5 पॉइंट पूरे होने पर *₹499 सब्सक्रिप्शन कोड* अनलॉक होगा।\n` +
+          `4️⃣ *App Redemption:* कोड को RaptorPay ऐप के *Subscription Code Giveaway* में पेस्ट करें—सब्सक्रिप्शन लाइव होगा और मुख्य वॉलेट में *अप टू 20 क्रेडिट* जुड़ेंगे।`,
         parse_mode: "Markdown",
         reply_markup: mainMenu
       });
     } else if (data === "contact_support") {
-      // Contact Support फिलहाल लाइव नहीं किया गया है (बाद में अपडेट किया जाएगा)
+      // जैसा कि आपने कहा, Contact Support फिलहाल लाइव नहीं किया गया है
       await tg("sendMessage", {
         chat_id: chatId,
-        text: "⏳ *Contact Support*\n\nसपोर्ट सेक्शन फिलहाल लाइव नहीं है। जल्द ही अपडेट किया जाएगा।",
+        text: "⏳ *Contact Support*\n\nयह सेक्शन फिलहाल लाइव नहीं है।",
         parse_mode: "Markdown",
         reply_markup: mainMenu
       });
@@ -247,7 +303,7 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   }
 
-  // 2. सामान्य टेक्स्ट मैसेज / /start
+  // 2. /start और मैसेज हैंडलिंग
   const msg = body.message;
   if (msg?.text) {
     const chatId = msg.chat.id;
@@ -255,33 +311,43 @@ export default async function handler(req, res) {
     const text = msg.text.trim();
 
     if (text.startsWith("/start")) {
+      const user = getUser(userId);
       const parts = text.split(/\s+/);
-      const referrerId = parts[1];
+      const refId = parts[1];
 
-      if (referrerId && String(referrerId) !== String(userId) && !state.referredBy[String(userId)]) {
-        state.referredBy[String(userId)] = String(referrerId);
-        state.referrals[String(referrerId)] = (state.referrals[String(referrerId)] || 0) + 1;
+      if (refId && String(refId) !== String(userId) && !user.referredBy) {
+        user.referredBy = String(refId);
+        const referrer = getUser(refId);
+        referrer.points += 1;
+
+        await tg("sendMessage", {
+          chat_id: refId,
+          text:
+            `🎉 *नया शेयर पॉइंट मिला!*\n` +
+            `आपको *+1 पॉइंट* मिला है। कुल पॉइंट्स: \`${referrer.points} / 5\``,
+          parse_mode: "Markdown"
+        });
       }
 
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          `✨ *⚡ RAPTOR PAY BOT ⚡* ✨\n` +
-          `━━━━━━━━━━━━━━━\n` +
-          `🎉 *1,000 User Milestone Giveaway* में आपका स्वागत है!\n\n` +
-          `📢 *Main Channel:* ${MAIN_CHANNEL.username}\n` +
-          `🔒 *History Channel:* ${PRIVATE_HISTORY_CHANNEL.url}\n\n` +
-          `नीचे दिए गए बटनों का इस्तेमाल करें:`,
+          `⚡ *RAPTOR PAY • VIP REWARD BOT*\n` +
+          `━━━━━━━━━━━━━━━━━━━━\n` +
+          `नमस्ते *${msg.from?.first_name || "Member"}*! 👋\n\n` +
+          `🎯 *5 शेयर = ₹499 सब्सक्रिप्शन कोड*\n` +
+          `💳 ऐप में कोड डालते ही सब्सक्रिप्शन लाइव + *अप टू 20 क्रेडिट* वॉलेट में।\n\n` +
+          `शुरू करने के लिए नीचे *📢 Join Channels* दबाएं:`,
         parse_mode: "Markdown",
         reply_markup: mainMenu
       });
       return res.status(200).json({ ok: true });
     }
 
-    // Contact Support लाइव न होने के कारण सामान्य टेक्स्ट मैसेज को सपोर्ट फॉरवर्ड नहीं किया जा रहा है
     await tg("sendMessage", {
       chat_id: chatId,
-      text: "ℹ️ कृपया नीचे दिए गए बटनों का इस्तेमाल करें (`/start` से मेन्यू खोलें)।",
+      text: "⚡ कृपया नीचे दिए गए बटनों का इस्तेमाल करें या `/start` भेजें।",
+      parse_mode: "Markdown",
       reply_markup: mainMenu
     });
   }
