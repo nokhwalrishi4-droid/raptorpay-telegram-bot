@@ -1,24 +1,15 @@
 export default async function handler(req, res) {
   if (req.method !== "POST") {
-    return res.status(200).send("⚡ RAPTOR PAY VIP Bot Active");
+    return res.status(200).send("⚡ RAPTOR PAY Giveaway Bot Active");
   }
 
   const token = process.env.BOT_TOKEN || "9046788234:AAFpk-zQwTTV0_6PrIeo8MceuQSA8hY-TxQ";
   const adminId = process.env.ADMIN_ID || "5358005527";
   const botUsername = "raptorpayy_bot";
 
-  // आपका Firebase Realtime Database URL
+  const APP_URL = "https://raptorpay.vercel.app/";
   const FIREBASE_DB_URL = "https://quick-pay-3771c-default-rtdb.firebaseio.com";
-
-  // यदि आपके RaptorPay Activity Channel की -100... Chat ID है तो यहाँ डालें (बॉट वहाँ Admin होना चाहिए)
-  const ACTIVITY_CHANNEL_ID = "";
-
-  const MEMBERSHIP_PLANS = {
-    p49: { label: "₹49 Membership", code: "RP49-VIP-PASS", credits: 10 },
-    p99: { label: "₹99 Membership", code: "RP99-VIP-PASS", credits: 15 },
-    p199: { label: "₹199 Membership", code: "SPECIALMEMBER1KD", credits: 20 },
-    p399: { label: "₹399 Membership", code: "SPECIALUSER1KR", credits: 20 }
-  };
+  const ACTIVITY_CHANNEL_ID = ""; // यदि एक्टिविटी चैनल की -100... ID है तो यहाँ डालें
 
   const CHANNELS = [
     {
@@ -35,21 +26,79 @@ export default async function handler(req, res) {
     }
   ];
 
-  globalThis.__raptorVipState = globalThis.__raptorVipState || {
-    users: {},
-    verifiedUids: new Set()
+  // RaptorPay प्लान्स (30 Days / 1 Month) — फोटो के अनुसार विवरण
+  const PLANS = {
+    p49: {
+      key: "p49",
+      title: "Bronze (₹49 / 30 days)",
+      pointsRequired: 2,
+      code: "RP-BRONZE-30D",
+      benefits: [
+        "1 Month (30 Days) Validity",
+        "Monthly Payment Links & Higher Wallet Limit",
+        "Lower Commission & Faster Payouts"
+      ]
+    },
+    p99: {
+      key: "p99",
+      title: "Silver (₹99 / 30 days)",
+      pointsRequired: 3,
+      code: "RP-SILVER-30D",
+      benefits: [
+        "1 Month (30 Days) Validity",
+        "Higher Monthly Links & Wallet Limit",
+        "Reduced Commission & Extra Pay Themes"
+      ]
+    },
+    p199: {
+      key: "p199",
+      title: "Gold (₹199 / 30 days)",
+      pointsRequired: 5,
+      code: "RP-GOLD-199-50U",
+      benefits: [
+        "1 Month (30 Days) Validity",
+        "First 50 Users Special Offer",
+        "Expanded Limits, Low Commission & Store Access"
+      ]
+    },
+    p399: {
+      key: "p399",
+      title: "Developer (₹399 / 30 days)",
+      pointsRequired: 10,
+      code: "RP-DEV-399-VIP",
+      benefits: [
+        "1 Month (30 Days) Validity",
+        "Top-Tier Limits & Priority Features",
+        "Full Access & Wallet Credit Boost"
+      ]
+    }
   };
-  const db = globalThis.__raptorVipState;
+
+  // 10 क्रेडिट तक रैंडम अवार्ड (2 से 10 के बीच; 10 लकी यूजर को 10, बाकी को रैंडम)
+  const rollRandomCreditsUpTo10 = () => {
+    const isLuckyTen = Math.random() < 0.12; // सीमित लकी यूजर को 10 क्रेडिट
+    if (isLuckyTen) return 10;
+    const pool = [2, 3, 4, 5, 6, 7];
+    return pool[Math.floor(Math.random() * pool.length)];
+  };
+
+  globalThis.__raptorGiveawayState = globalThis.__raptorGiveawayState || {
+    users: {}, // userId -> { joinedDone, points, uid, activePlanKey, activeCode, creditsReceived, referredBy, awaitingUid }
+    verifiedUids: new Set(),
+    first50GoldCount: 0
+  };
+  const db = globalThis.__raptorGiveawayState;
 
   const getUser = (userId) => {
     const id = String(userId);
     if (!db.users[id]) {
       db.users[id] = {
         joinedDone: false,
+        points: 0,
         uid: null,
-        selectedPlan: "p199",
-        claimedPlan: null,
-        shares: 0,
+        activePlanKey: null,
+        activeCode: null,
+        creditsReceived: 0,
         referredBy: null,
         awaitingUid: false
       };
@@ -71,119 +120,6 @@ export default async function handler(req, res) {
     }
   };
 
-  // Firebase Realtime Database के users/<UID>, userIds और notifications/<UID> में सिंक
-  const syncToFirebase = async ({ uid, telegramId, planObj }) => {
-    if (!FIREBASE_DB_URL || !uid) return { ok: false, reason: "MISSING_PARAMS" };
-    const cleanBase = FIREBASE_DB_URL.replace(/\/+$/, "");
-    const cleanUid = String(uid).trim();
-    const safeUid = encodeURIComponent(cleanUid);
-
-    try {
-      const existingRes = await fetch(`${cleanBase}/users/${safeUid}.json`);
-      const existingData = existingRes.ok ? await existingRes.json() : null;
-      const currentWallet = Number(
-        existingData?.wallet || existingData?.walletBalance || existingData?.balance || 0
-      );
-      const nextWallet = currentWallet + Number(planObj.credits || 0);
-
-      const userPatchRes = await fetch(`${cleanBase}/users/${safeUid}.json`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          uid: cleanUid,
-          membership: planObj.label,
-          membershipPlan: planObj.label,
-          membershipActive: true,
-          walletCredits: planObj.credits,
-          wallet: nextWallet,
-          walletBalance: nextWallet,
-          telegramId: String(telegramId),
-          membershipUpdatedAt: new Date().toISOString()
-        })
-      });
-
-      await fetch(`${cleanBase}/userIds/${safeUid}.json`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          verified: true,
-          telegramId: String(telegramId),
-          membership: planObj.label,
-          updatedAt: new Date().toISOString()
-        })
-      });
-
-      const notifId = `notif_${Date.now()}`;
-      await fetch(`${cleanBase}/notifications/${safeUid}/${notifId}.json`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: "Membership & Credits Credited",
-          message: `${planObj.label} active and +${planObj.credits} credits added to your wallet.`,
-          membership: planObj.label,
-          credits: planObj.credits,
-          read: false,
-          createdAt: new Date().toISOString()
-        })
-      });
-
-      return { ok: userPatchRes.ok, wallet: nextWallet };
-    } catch (err) {
-      console.error("Firebase Sync Error:", err);
-      return { ok: false, reason: "NETWORK_ERROR" };
-    }
-  };
-
-  const isUidAlreadyVerifiedInFirebase = async (uid) => {
-    const cleanBase = FIREBASE_DB_URL.replace(/\/+$/, "");
-    const safeUid = encodeURIComponent(String(uid).trim());
-    try {
-      const resCheck = await fetch(`${cleanBase}/userIds/${safeUid}.json`);
-      if (!resCheck.ok) return false;
-      const data = await resCheck.json();
-      return Boolean(data && data.verified);
-    } catch {
-      return false;
-    }
-  };
-
-  const joinOnlyMenu = {
-    inline_keyboard: [
-      ...CHANNELS.map((ch) => [{ text: `✨ Join ${ch.name}`, url: ch.url }]),
-      [{ text: "⚡ Verify & Unlock Menu", callback_data: "verify_join_unlock" }]
-    ]
-  };
-
-  const fullVipMenu = {
-    inline_keyboard: [
-      [
-        { text: "👑 Claim Your Membership", callback_data: "claim_membership" },
-        { text: "🚀 Share & Earn", callback_data: "share_earn" }
-      ],
-      [
-        { text: "💎 Plans (₹49–₹399)", callback_data: "show_plans" },
-        { text: "📖 How It Works", callback_data: "how_it_works" }
-      ],
-      [
-        { text: "📞 Contact Support", callback_data: "contact_support" }
-      ]
-    ]
-  };
-
-  const plansKeyboard = {
-    inline_keyboard: [
-      [
-        { text: "₹49 Plan", callback_data: "select_plan_p49" },
-        { text: "₹99 Plan", callback_data: "select_plan_p99" }
-      ],
-      [
-        { text: "₹199 Plan", callback_data: "select_plan_p199" },
-        { text: "₹399 Plan", callback_data: "select_plan_p399" }
-      ],
-      [{ text: "🏠 Main Menu", callback_data: "verify_join_unlock" }]
-    ]
-  };
-
   const checkBothChannels = async (userId) => {
     const missing = [];
     for (const ch of CHANNELS) {
@@ -194,63 +130,168 @@ export default async function handler(req, res) {
       });
       const status = resData?.result?.status;
       const isMember = ["creator", "administrator", "member", "restricted"].includes(status);
-      if (!isMember) {
-        missing.push(ch);
-      }
+      if (!isMember) missing.push(ch);
     }
-    return {
-      ok: missing.length === 0,
-      missing
-    };
+    return { ok: missing.length === 0, missing };
   };
 
-  // एक्टिविटी लॉग — यहाँ प्रोमो कोड शामिल नहीं है
-  const postActivityLog = async ({ from, uid, membershipLabel, statusText }) => {
+  const isUidAlreadyUsed = async (uid) => {
+    const cleanUid = String(uid).trim();
+    const upper = cleanUid.toUpperCase();
+    if (db.verifiedUids.has(upper)) return true;
+
+    if (FIREBASE_DB_URL) {
+      const base = FIREBASE_DB_URL.replace(/\/+$/, "");
+      const safeUid = encodeURIComponent(cleanUid);
+      try {
+        const res = await fetch(`${base}/userIds/${safeUid}.json`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.verified) return true;
+        }
+      } catch {}
+    }
+    return false;
+  };
+
+  const syncToRaptorFirebase = async ({ uid, telegramId, planObj, credits }) => {
+    if (!FIREBASE_DB_URL || !uid) return { ok: false, wallet: 0 };
+    const base = FIREBASE_DB_URL.replace(/\/+$/, "");
+    const cleanUid = String(uid).trim();
+    const safeUid = encodeURIComponent(cleanUid);
+
+    try {
+      const existingRes = await fetch(`${base}/users/${safeUid}.json`);
+      const existingData = existingRes.ok ? await existingRes.json() : null;
+      const prevWallet = Number(
+        existingData?.wallet || existingData?.walletBalance || existingData?.balance || 0
+      );
+      const nextWallet = prevWallet + Number(credits || 0);
+
+      const patchRes = await fetch(`${base}/users/${safeUid}.json`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          uid: cleanUid,
+          membership: planObj.title,
+          membershipPlan: planObj.title,
+          membershipActive: true,
+          membershipValidity: "30 Days (1 Month)",
+          grantedBy: "RaptorPay Giveaway Bot",
+          lastCreditsEarned: Number(credits || 0),
+          wallet: nextWallet,
+          walletBalance: nextWallet,
+          telegramId: String(telegramId),
+          updatedAt: new Date().toISOString()
+        })
+      });
+
+      await fetch(`${base}/userIds/${safeUid}.json`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          verified: true,
+          telegramId: String(telegramId),
+          membership: planObj.title,
+          updatedAt: new Date().toISOString()
+        })
+      });
+
+      const notifKey = `raptor_giveaway_${Date.now()}`;
+      await fetch(`${base}/notifications/${safeUid}/${notifKey}.json`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "RaptorPay Giveaway Bot",
+          message: `${planObj.title} (1 Month) active via Giveaway Bot and +${credits} credits added to your wallet.`,
+          membership: planObj.title,
+          credits: Number(credits || 0),
+          source: "RaptorPay Giveaway Bot",
+          read: false,
+          createdAt: new Date().toISOString()
+        })
+      });
+
+      return { ok: patchRes.ok, wallet: nextWallet };
+    } catch (err) {
+      console.error("Firebase Sync Error:", err);
+      return { ok: false, wallet: 0 };
+    }
+  };
+
+  // एक्टिविटी लॉग — प्रोमो कोड शामिल नहीं है
+  const postActivityLog = async ({ from, uid, membershipTitle, statusText }) => {
     const fullName = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "User";
     const uname = from?.username ? `@${from.username}` : "No Username";
 
-    const logMessage =
+    const logText =
       `⚡ *RAPTOR PAY • ACTIVITY*\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `👤 *Name:* ${fullName}\n` +
       `🏷️ *Username:* ${uname}\n` +
       `🆔 *Telegram ID:* \`${from?.id}\`\n` +
       `💳 *RaptorPay UID:* \`${uid}\`\n` +
-      `💎 *Membership:* ${membershipLabel}\n` +
+      `💎 *Membership:* ${membershipTitle}\n` +
       `📌 *Status:* ${statusText}`;
 
     if (ACTIVITY_CHANNEL_ID) {
       await tg("sendMessage", {
         chat_id: ACTIVITY_CHANNEL_ID,
-        text: logMessage,
+        text: logText,
         parse_mode: "Markdown"
       });
     } else if (adminId) {
       await tg("sendMessage", {
         chat_id: adminId,
-        text: logMessage,
+        text: logText,
         parse_mode: "Markdown"
       });
     }
+  };
+
+  const joinGateKeyboard = {
+    inline_keyboard: [
+      ...CHANNELS.map((ch) => [{ text: `✨ Join ${ch.name}`, url: ch.url }]),
+      [{ text: "✅ Verify & Unlock RaptorPay", callback_data: "verify_channels" }]
+    ]
+  };
+
+  const mainMenuKeyboard = {
+    inline_keyboard: [
+      [
+        { text: "🎁 Claim Membership / UID", callback_data: "claim_uid_start" },
+        { text: "🚀 Refer & Earn Points", callback_data: "refer_points" }
+      ],
+      [
+        { text: "💎 Plans & Points", callback_data: "plans_points" },
+        { text: "📖 How It Works", callback_data: "how_it_works" }
+      ],
+      [
+        { text: "⚡ RaptorPay Apply Now", url: APP_URL }
+      ],
+      [
+        { text: "📞 Contact Support", callback_data: "contact_support" }
+      ]
+    ]
   };
 
   const sendJoinGate = async (chatId, note = "") => {
     await tg("sendMessage", {
       chat_id: chatId,
       text:
-        `✨ *⚡ RAPTOR PAY VIP GATE ⚡* ✨\n` +
+        `✨ *⚡ RAPTOR PAY GIVEAWAY BOT ⚡* ✨\n` +
         `━━━━━━━━━━━━━━━━━━━━\n` +
         `${note ? `${note}\n\n` : ""}` +
-        `🎬 *Step 1:* नीचे दिए गए दोनों चैनलों को जॉइन करें।\n` +
-        `⚡ *Step 2:* जॉइन करने के बाद *Verify & Unlock Menu* दबाएं।`,
+        `🎬 *Step 1:* नीचे दिए गए दोनों RaptorPay चैनलों को जॉइन करें।\n` +
+        `⚡ *Step 2:* जॉइन करने के बाद *Verify & Unlock RaptorPay* दबाएं।`,
       parse_mode: "Markdown",
-      reply_markup: joinOnlyMenu
+      reply_markup: joinGateKeyboard
     });
   };
 
   const body = req.body || {};
 
-  // 1. Callback Buttons
+  // 1. Callback Query
   if (body.callback_query) {
     const cq = body.callback_query;
     const chatId = cq.message?.chat?.id;
@@ -258,33 +299,32 @@ export default async function handler(req, res) {
     const data = cq.data;
 
     await tg("answerCallbackQuery", { callback_query_id: cq.id });
-
     if (!chatId || !userId) return res.status(200).json({ ok: true });
+
     const user = getUser(userId);
 
-    if (data === "verify_join_unlock") {
+    if (data === "verify_channels") {
       const check = await checkBothChannels(userId);
       if (!check.ok) {
         await sendJoinGate(
           chatId,
-          "⚠️ अभी चैनल जॉइनिंग कन्फर्म नहीं हुई है। कृपया चैनल जॉइन करके दोबारा *Verify & Unlock Menu* दबाएं।"
+          "⚠️ अभी चैनल जॉइनिंग कन्फर्म नहीं हुई है। कृपया चैनल जॉइन करके *Verify & Unlock RaptorPay* दबाएं।"
         );
         return res.status(200).json({ ok: true });
       }
 
       user.joinedDone = true;
-      const activePlanObj = MEMBERSHIP_PLANS[user.selectedPlan] || MEMBERSHIP_PLANS.p199;
-
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          `🎉 *✨ ACCESS UNLOCKED ✨* 🎉\n` +
+          `🎉 *✨ RAPTOR PAY ACCESS UNLOCKED ✨* 🎉\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
-          `✅ दोनों चैनल वेरीफाई हो गए हैं!\n` +
-          `💎 *Selected Plan:* ${activePlanObj.label}\n` +
-          `📦 *Available Plans:* ₹49 | ₹99 | ₹199 | ₹399`,
+          `✅ चैनल वेरिफिकेशन पूरा हुआ!\n` +
+          `⭐ *आपके लाइफटाइम पॉइंट्स:* \`${user.points}\`\n` +
+          `🎁 *First 50 Users:* Gold (₹199 / 30 days) ऑफर\n\n` +
+          `नीचे दिए गए बटनों का इस्तेमाल करें:`,
         parse_mode: "Markdown",
-        reply_markup: fullVipMenu
+        reply_markup: mainMenuKeyboard
       });
       return res.status(200).json({ ok: true });
     }
@@ -294,156 +334,172 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
 
-    if (data === "show_plans") {
-      await tg("sendMessage", {
-        chat_id: chatId,
-        text:
-          `💎 *RAPTOR PAY MEMBERSHIP PLANS*\n` +
-          `━━━━━━━━━━━━━━━━━━━━\n` +
-          `• *₹49 Membership*\n` +
-          `• *₹99 Membership*\n` +
-          `• *₹199 Membership*\n` +
-          `• *₹399 Membership*\n\n` +
-          `अपना प्लान चुनने के लिए नीचे बटन दबाएं:`,
-        parse_mode: "Markdown",
-        reply_markup: plansKeyboard
-      });
-    } else if (data.startsWith("select_plan_")) {
-      const planKey = data.replace("select_plan_", "");
-      if (MEMBERSHIP_PLANS[planKey]) {
-        user.selectedPlan = planKey;
-        const plan = MEMBERSHIP_PLANS[planKey];
+    if (data === "claim_uid_start") {
+      if (user.uid && user.activePlanKey) {
+        const currentPlan = PLANS[user.activePlanKey];
         await tg("sendMessage", {
           chat_id: chatId,
           text:
-            `✅ *प्लान चुना गया: ${plan.label}*\n` +
+            `✅ *मेंबरशिप पहले से सक्रिय है!*\n` +
             `━━━━━━━━━━━━━━━━━━━━\n` +
-            `अब *👑 Claim Your Membership* दबाकर अपनी *RaptorPay UID* सबमिट करें।`,
+            `💳 *RaptorPay UID:* \`${user.uid}\`\n` +
+            `💎 *Plan:* ${currentPlan.title}\n` +
+            `🎟️ *Code:* \`${currentPlan.code}\`\n` +
+            `💰 *Credits Received:* +${user.creditsReceived}\n` +
+            `📩 *Message:* यह मेंबरशिप *RaptorPay Giveaway Bot* द्वारा दी गई है।`,
           parse_mode: "Markdown",
-          reply_markup: fullVipMenu
-        });
-      }
-    } else if (data === "claim_membership") {
-      if (user.claimedPlan && user.uid) {
-        const claimedObj = MEMBERSHIP_PLANS[user.claimedPlan] || MEMBERSHIP_PLANS.p199;
-        await tg("sendMessage", {
-          chat_id: chatId,
-          text:
-            `👑 *आपकी UID पहले से वेरीफाइड है!*\n` +
-            `━━━━━━━━━━━━━━━━━━━━\n` +
-            `💳 *Verified UID:* \`${user.uid}\`\n` +
-            `💎 *Membership:* ${claimedObj.label}\n` +
-            `🔔 *Wallet & Notification:* ऐप वॉलेट क्रेडिट और नोटिफिकेशन अपडेट भेजा गया है।`,
-          parse_mode: "Markdown",
-          reply_markup: fullVipMenu
+          reply_markup: mainMenuKeyboard
         });
         return res.status(200).json({ ok: true });
       }
 
-      const plan = MEMBERSHIP_PLANS[user.selectedPlan] || MEMBERSHIP_PLANS.p199;
       user.awaitingUid = true;
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          `👑 *CLAIM YOUR MEMBERSHIP*\n` +
+          `🎁 *CLAIM YOUR RAPTOR PAY MEMBERSHIP*\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
-          `💎 *Selected Plan:* ${plan.label}\n` +
-          `🔑 *Code:* \`${plan.code}\`\n\n` +
-          `📝 कृपया अपनी *RaptorPay UID* अभी यहाँ टाइप करके भेजें।\n` +
-          `⚠️ *ध्यान दें:* एक UID सिर्फ एक ही बार वेरीफाई होगी।`,
+          `📝 अपनी *RaptorPay UID* अभी यहाँ टाइप करके भेजें।\n` +
+          `• UID डालते ही यह आपके अकाउंट पर लागू हो जाएगी।\n` +
+          `• एक UID सिर्फ एक ही बार वेरीफाई होगी।\n` +
+          `• वॉलेट में *अप टू 10 क्रेडिट* (रैंडम) जुड़ेंगे और नोटिफिकेशन जाएगा।`,
         parse_mode: "Markdown",
-        reply_markup: fullVipMenu
+        reply_markup: mainMenuKeyboard
       });
-    } else if (data === "share_earn") {
+    } else if (data === "refer_points") {
       const shareLink = `https://t.me/${botUsername}?start=${userId}`;
-      const statusLabel = user.shares >= 5 ? "🟢 Completed" : "🔴 Not Completed";
-      const plan399 = MEMBERSHIP_PLANS.p399;
+      const p = user.points;
 
-      const buttons = [
-        [
-          {
-            text: user.shares >= 5 ? "🏆 Completed — Unlock ₹399 Plan" : "⏳ Not Completed (5 Shares Needed)",
-            callback_data: "complete_399_share"
-          }
-        ],
-        [{ text: "🏠 Main Menu", callback_data: "verify_join_unlock" }]
-      ];
+      let nextGoalText = "2 पॉइंट पूरे करें → Bronze (₹49 / 30 days) अनलॉक";
+      if (p >= 10) nextGoalText = "🏆 सभी माइलस्टोन पूरे — Developer (₹399 / 30 days) उपलब्ध";
+      else if (p >= 5) nextGoalText = `10 पॉइंट पर Developer (₹399 / 30 days) (${10 - p} पॉइंट बाकी)`;
+      else if (p >= 3) nextGoalText = `5 पॉइंट पर Gold (₹199 / 30 days) (${5 - p} पॉइंट बाकी)`;
+      else if (p >= 2) nextGoalText = `3 पॉइंट पर Silver (₹99 / 30 days) (${3 - p} पॉइंट बाकी)`;
 
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          `🚀 *SHARE & EARN — ₹399 MEMBERSHIP*\n` +
+          `🚀 *RAPTOR PAY REFER & EARN (LIFETIME POINTS)*\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
-          `📊 *आपके शेयर पॉइंट्स:* \`${user.shares} / 5\`\n` +
-          `📌 *स्टेटस:* *${statusLabel}*\n\n` +
-          `• 1 शेयर = 1 पॉइंट (दोनों चैनल जॉइन होने पर क्रेडिट)\n` +
-          `• 5 शेयर पूरे होने पर *${plan399.label}* अनलॉक होगा\n\n` +
-          `🔗 *आपका शेयर लिंक:*\n\`${shareLink}\``,
+          `⭐ *आपके लाइफटाइम पॉइंट्स:* \`${p}\`\n` +
+          `🎯 *अगला लक्ष्य:* ${nextGoalText}\n\n` +
+          `• *2 Points* = Bronze (₹49 / 30 days)\n` +
+          `• *3 Points* = Silver (₹99 / 30 days)\n` +
+          `• *5 Points* = Gold (₹199 / 30 days)\n` +
+          `• *10 Points* = Developer (₹399 / 30 days)\n\n` +
+          `🔗 *आपका RaptorPay शेयर लिंक:*\n\`${shareLink}\``,
         parse_mode: "Markdown",
-        reply_markup: { inline_keyboard: buttons }
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "🏆 Redeem By My Points", callback_data: "redeem_by_points" }],
+            [{ text: "⚡ RaptorPay Apply Now", url: APP_URL }],
+            [{ text: "🏠 Main Menu", callback_data: "verify_channels" }]
+          ]
+        }
       });
-    } else if (data === "complete_399_share") {
-      if (user.shares < 5) {
+    } else if (data === "redeem_by_points") {
+      if (!user.uid) {
+        user.awaitingUid = true;
         await tg("sendMessage", {
           chat_id: chatId,
           text:
-            `❌ *Not Completed*\n` +
-            `━━━━━━━━━━━━━━━━━━━━\n` +
-            `आपके अभी \`${user.shares} / 5\` शेयर पूरे हुए हैं। 5 शेयर पूरे होने के बाद ही *Completed* अनलॉक होगा।`,
+            `⚠️ पहले अपनी *RaptorPay UID* भेजें ताकि पॉइंट्स के हिसाब से मेंबरशिप आपके अकाउंट पर लागू हो सके।`,
           parse_mode: "Markdown",
-          reply_markup: fullVipMenu
+          reply_markup: mainMenuKeyboard
         });
         return res.status(200).json({ ok: true });
       }
 
-      const plan399 = MEMBERSHIP_PLANS.p399;
-      user.selectedPlan = "p399";
-      user.claimedPlan = "p399";
+      let unlockedPlan = null;
+      if (user.points >= 10) unlockedPlan = PLANS.p399;
+      else if (user.points >= 5) unlockedPlan = PLANS.p199;
+      else if (user.points >= 3) unlockedPlan = PLANS.p99;
+      else if (user.points >= 2) unlockedPlan = PLANS.p49;
 
-      const fbRes = user.uid
-        ? await syncToFirebase({ uid: user.uid, telegramId: userId, planObj: plan399 })
-        : { ok: false };
+      if (!unlockedPlan) {
+        await tg("sendMessage", {
+          chat_id: chatId,
+          text:
+            `❌ *पॉइंट्स पूरे नहीं हुए*\n\n` +
+            `आपके अभी \`${user.points}\` पॉइंट हैं। कम से कम *2 पॉइंट* होने पर Bronze (₹49 / 30 days) अनलॉक होगा।`,
+          parse_mode: "Markdown",
+          reply_markup: mainMenuKeyboard
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      const bonusCredits = rollRandomCreditsUpTo10();
+      user.activePlanKey = unlockedPlan.key;
+      user.activeCode = unlockedPlan.code;
+      user.creditsReceived = bonusCredits;
+
+      const fbRes = await syncToRaptorFirebase({
+        uid: user.uid,
+        telegramId: userId,
+        planObj: unlockedPlan,
+        credits: bonusCredits
+      });
 
       await postActivityLog({
         from: cq.from,
-        uid: user.uid || "PENDING-UID",
-        membershipLabel: plan399.label,
-        statusText: fbRes.ok
-          ? `5 Shares Completed • Firebase Synced (Wallet: ${fbRes.wallet})`
-          : "5 Shares Completed • Unlocked"
+        uid: user.uid,
+        membershipTitle: unlockedPlan.title,
+        statusText: `Points Redeemed (${user.points} pts) • +${bonusCredits} Credits • Synced`
       });
 
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          `🎉 *✨ COMPLETED — ${plan399.label.toUpperCase()} UNLOCKED ✨* 🎉\n` +
+          `🎉 *✨ MEMBERSHIP UNLOCKED BY POINTS ✨* 🎉\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
-          `🔑 *Code:* \`${plan399.code}\`\n` +
-          `💳 *Benefit:* ${plan399.label} + Up to ${plan399.credits} Wallet Credits\n` +
-          `📱 ऐप के *Subscription Code Giveaway* में कोड पेस्ट करें या अपनी UID ऐप से सिंक रखें।`,
+          `💎 *Plan:* ${unlockedPlan.title}\n` +
+          `🎟️ *Code:* \`${unlockedPlan.code}\`\n` +
+          `💰 *Wallet Credit:* +${bonusCredits} Credits${fbRes.ok ? ` (Wallet: ${fbRes.wallet})` : ""}\n` +
+          `📩 *Message:* यह मेंबरशिप *RaptorPay Giveaway Bot* द्वारा दी गई है।`,
         parse_mode: "Markdown",
-        reply_markup: fullVipMenu
+        reply_markup: mainMenuKeyboard
+      });
+    } else if (data === "plans_points") {
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text:
+          `💎 *RAPTOR PAY MEMBERSHIP PLANS (30 DAYS)*\n` +
+          `━━━━━━━━━━━━━━━━━━━━\n` +
+          `• *Bronze (₹49 / 30 days)* — *2 Points*\n` +
+          `  ${PLANS.p49.benefits.join(" • ")}\n\n` +
+          `• *Silver (₹99 / 30 days)* — *3 Points*\n` +
+          `  ${PLANS.p99.benefits.join(" • ")}\n\n` +
+          `• *Gold (₹199 / 30 days)* — *5 Points* (First 50 Users Offer)\n` +
+          `  ${PLANS.p199.benefits.join(" • ")}\n\n` +
+          `• *Developer (₹399 / 30 days)* — *10 Points*\n` +
+          `  ${PLANS.p399.benefits.join(" • ")}\n\n` +
+          `💳 वॉलेट में *अप टू 10 क्रेडिट* (रैंडम) मिलते हैं।`,
+        parse_mode: "Markdown",
+        reply_markup: mainMenuKeyboard
       });
     } else if (data === "how_it_works") {
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          `📖 *HOW IT WORKS — RAPTOR PAY*\n` +
+          `📖 *HOW TO USE — RAPTOR PAY GIVEAWAY BOT*\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
-          `• *Plans:* ₹49 | ₹99 | ₹199 | ₹399\n` +
-          `1️⃣ दोनों चैनल जॉइन करें और *Verify & Unlock Menu* दबाएं।\n` +
-          `2️⃣ अपना प्लान चुनें और *Claim Your Membership* में अपनी UID डालें (एक UID एक ही बार लगेगी)।\n` +
-          `3️⃣ *Share & Earn* में 5 शेयर पूरे होने पर *Completed* दबाकर ₹399 प्लान अनलॉक करें।\n` +
-          `4️⃣ UID वेरीफाई होते ही डेटा Firebase में सेव होकर ऐप में सक्रिय हो जाता है।`,
+          `1️⃣ *Verify:* दोनों चैनल जॉइन करें और *Verify & Unlock RaptorPay* दबाएं।\n` +
+          `2️⃣ *UID & Membership:* अपनी *RaptorPay UID* डालें—मेंबरशिप लागू होगी, कोड मिलेगा, वॉलेट में *अप टू 10 क्रेडिट* (रैंडम) जुड़ेंगे और नोटिफिकेशन जाएगा।\n` +
+          `3️⃣ *Points (Lifetime):*\n` +
+          `   • 2 Points = Bronze (₹49 / 30 days)\n` +
+          `   • 3 Points = Silver (₹99 / 30 days)\n` +
+          `   • 5 Points = Gold (₹199 / 30 days)\n` +
+          `   • 10 Points = Developer (₹399 / 30 days)\n` +
+          `4️⃣ *Open RaptorPay:* ${APP_URL}`,
         parse_mode: "Markdown",
-        reply_markup: fullVipMenu
+        reply_markup: mainMenuKeyboard
       });
     } else if (data === "contact_support") {
       await tg("sendMessage", {
         chat_id: chatId,
         text: "⏳ *Contact Support*\n\nयह सेक्शन फिलहाल लाइव नहीं है।",
         parse_mode: "Markdown",
-        reply_markup: fullVipMenu
+        reply_markup: mainMenuKeyboard
       });
     }
 
@@ -459,18 +515,18 @@ export default async function handler(req, res) {
     const user = getUser(userId);
 
     if (text.startsWith("/start")) {
-      const refCandidate = text.split(/\s+/)[1];
-      if (refCandidate && String(refCandidate) !== String(userId) && !user.referredBy) {
-        user.referredBy = String(refCandidate);
-        const refCheck = await checkBothChannels(userId);
-        if (refCheck.ok) {
-          const refUser = getUser(refCandidate);
-          refUser.shares += 1;
+      const refId = text.split(/\s+/)[1];
+      if (refId && String(refId) !== String(userId) && !user.referredBy) {
+        user.referredBy = String(refId);
+        const checkNewUser = await checkBothChannels(userId);
+        if (checkNewUser.ok) {
+          const refUser = getUser(refId);
+          refUser.points += 1;
           await tg("sendMessage", {
-            chat_id: refCandidate,
+            chat_id: refId,
             text:
-              `⚡ *शेयर क्रेडिट मिला!*\n` +
-              `आपके शेयर पॉइंट्स: \`${refUser.shares} / 5\``,
+              `⭐ *नया रेफरल पॉइंट मिला!*\n` +
+              `आपके लाइफटाइम पॉइंट्स: \`${refUser.points}\``,
             parse_mode: "Markdown"
           });
         }
@@ -478,74 +534,91 @@ export default async function handler(req, res) {
 
       await sendJoinGate(
         chatId,
-        `🌟 *RAPTOR PAY VIP SYSTEM* में आपका स्वागत है!\nPlans: ₹49 | ₹99 | ₹199 | ₹399`
+        `🌟 *RAPTOR PAY GIVEAWAY BOT* में आपका स्वागत है!\n1 Month Plans: Bronze ₹49 | Silver ₹99 | Gold ₹199 | Developer ₹399`
       );
       return res.status(200).json({ ok: true });
     }
 
     if (user.awaitingUid) {
       const cleanUid = text.trim();
-      const upperKey = cleanUid.toUpperCase();
+      const alreadyUsed = await isUidAlreadyUsed(cleanUid);
 
-      const alreadyInFb = await isUidAlreadyVerifiedInFirebase(cleanUid);
-      if (db.verifiedUids.has(upperKey) || alreadyInFb) {
+      if (alreadyUsed) {
         await tg("sendMessage", {
           chat_id: chatId,
           text:
-            `🚫 *UID पहले से वेरीफाइड है!*\n` +
+            `🚫 *UID पहले से इस्तेमाल हो चुकी है!*\n` +
             `━━━━━━━━━━━━━━━━━━━━\n` +
-            `UID \`${cleanUid}\` पहले ही इस्तेमाल हो चुकी है। एक UID दोबारा नहीं लग सकती।`,
+            `UID \`${cleanUid}\` एक बार वेरीफाई हो चुकी है, दोबारा नहीं लग सकती।`,
           parse_mode: "Markdown",
-          reply_markup: fullVipMenu
+          reply_markup: mainMenuKeyboard
         });
         return res.status(200).json({ ok: true });
       }
 
-      const plan = MEMBERSHIP_PLANS[user.selectedPlan] || MEMBERSHIP_PLANS.p199;
-      db.verifiedUids.add(upperKey);
+      // First 50 users के लिए Gold (₹199 / 30 days) लागू
+      let assignedPlan = PLANS.p199;
+      if (db.first50GoldCount < 50) {
+        db.first50GoldCount += 1;
+        assignedPlan = PLANS.p199;
+      } else if (user.points >= 10) {
+        assignedPlan = PLANS.p399;
+      } else if (user.points >= 5) {
+        assignedPlan = PLANS.p199;
+      } else if (user.points >= 3) {
+        assignedPlan = PLANS.p99;
+      } else if (user.points >= 2) {
+        assignedPlan = PLANS.p49;
+      }
+
+      const credits = rollRandomCreditsUpTo10();
+      db.verifiedUids.add(cleanUid.toUpperCase());
       user.uid = cleanUid;
-      user.claimedPlan = user.selectedPlan;
+      user.activePlanKey = assignedPlan.key;
+      user.activeCode = assignedPlan.code;
+      user.creditsReceived = credits;
       user.awaitingUid = false;
 
-      const fbSync = await syncToFirebase({
+      const fbSync = await syncToRaptorFirebase({
         uid: cleanUid,
         telegramId: userId,
-        planObj: plan
+        planObj: assignedPlan,
+        credits
       });
 
       await postActivityLog({
         from: msg.from,
         uid: cleanUid,
-        membershipLabel: plan.label,
-        statusText: fbSync.ok
-          ? `UID Verified • Firebase Synced (Wallet: ${fbSync.wallet})`
-          : "UID Verified • Wallet Credit & Notification Sent"
+        membershipTitle: assignedPlan.title,
+        statusText: `Applied via Giveaway Bot • +${credits} Credits • ${fbSync.ok ? "Synced" : "Pending"}`
       });
 
       await tg("sendMessage", {
         chat_id: chatId,
         text:
-          `🎊 *✨ MEMBERSHIP & CREDIT PROCESSED ✨* 🎊\n` +
+          `🎊 *✨ RAPTOR PAY MEMBERSHIP APPLIED ✨* 🎊\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
-          `💳 *Verified UID:* \`${cleanUid}\` (Lock Verified ✓)\n` +
-          `💎 *Membership:* ${plan.label}\n` +
-          `💰 *Wallet Credits:* +${plan.credits} Credits${fbSync.ok ? ` (Total: ${fbSync.wallet})` : ""}\n` +
-          `🗄️ *Firebase:* ${fbSync.ok ? "Realtime Database में सेव हो गया ✓" : "Rules चेक करें"}\n` +
-          `🔔 *Notification:* आपके अकाउंट पर नोटिफिकेशन भेज दिया गया है।`,
+          `📩 *Message:* यह मेंबरशिप *RaptorPay Giveaway Bot* द्वारा दी गई है।\n` +
+          `💳 *RaptorPay UID:* \`${cleanUid}\`\n` +
+          `💎 *Plan:* ${assignedPlan.title}\n` +
+          `🎟️ *Code:* \`${assignedPlan.code}\`\n` +
+          `💰 *Wallet Credits:* +${credits} Credits${fbSync.ok ? ` (Total: ${fbSync.wallet})` : ""}\n` +
+          `🔔 *Notification:* आपके RaptorPay अकाउंट पर नोटिफिकेशन और बेनिफिट लागू कर दिया गया है।\n\n` +
+          `✨ *फायदे:* ${assignedPlan.benefits.join(" • ")}`,
         parse_mode: "Markdown",
-        reply_markup: fullVipMenu
+        reply_markup: mainMenuKeyboard
       });
       return res.status(200).json({ ok: true });
     }
 
     if (!user.joinedDone) {
-      await sendJoinGate(chatId, "🔒 पहले दोनों चैनल जॉइन करें और *Verify & Unlock Menu* दबाएं।");
+      await sendJoinGate(chatId, "🔒 पहले दोनों चैनल जॉइन करें और *Verify & Unlock RaptorPay* दबाएं।");
     } else {
       await tg("sendMessage", {
         chat_id: chatId,
-        text: "⚡ कृपया नीचे दिए गए VIP मेन्यू बटनों का इस्तेमाल करें।",
+        text: "⚡ कृपया नीचे दिए गए RaptorPay मेन्यू बटनों का इस्तेमाल करें।",
         parse_mode: "Markdown",
-        reply_markup: fullVipMenu
+        reply_markup: mainMenuKeyboard
       });
     }
   }
