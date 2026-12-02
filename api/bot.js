@@ -10,14 +10,9 @@ export default async function handler(req, res) {
   const APP_URL = "https://raptorpay.vercel.app/";
   const FIREBASE_DB_URL = "https://quick-pay-3771c-default-rtdb.firebaseio.com";
 
-  // Channel for subscriptions, activities, and user messages
+  // Giveaway membership channel (@raptorpayy)
   const SUBSCRIPTION_CHANNEL_ID = process.env.SUBSCRIPTION_CHANNEL_ID || "@raptorpayy";
   const SUBSCRIPTION_CHANNEL_INVITE = "https://t.me/raptorpayy";
-
-  const ACTIVITY_CHANNEL_ID = process.env.ACTIVITY_CHANNEL_ID || "@raptorpayy";
-  const ACTIVITY_CHANNEL_URL = process.env.ACTIVITY_CHANNEL_URL || "https://t.me/raptorpayy";
-
-  const USER_MESSAGE_LOG_CHANNEL_ID = process.env.USER_MESSAGE_LOG_CHANNEL_ID || "@raptorpayy";
 
   const OFFER_VALID_TEXT = "⏳ Offer Valid Till January 2027 Only (Expires After Jan 2027)";
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -122,29 +117,20 @@ export default async function handler(req, res) {
     return String(rawInput || "").trim();
   };
 
+  // Shows start & end characters with *** in the middle (e.g. ab***d@gmail.com)
   const maskUidOrEmail = (rawInput) => {
     const s = String(rawInput || "").trim();
     if (!s) return "N/A";
     if (s.includes("@")) {
       const [local, domain] = s.split("@");
-      const start = local.slice(0, Math.min(2, local.length));
-      const end = local.length > 2 ? local.slice(-1) : "";
-      return `${start}***${end}@${domain}`;
+      const firstChar = local[0] || "";
+      const lastChar = local.length > 1 ? local[local.length - 1] : "";
+      return `${firstChar}***${lastChar}@${domain}`;
     }
-    if (s.length <= 4) {
-      return `${s[0]}***${s[s.length - 1] || ""}`;
+    if (s.length <= 2) {
+      return `${s[0] || ""}***`;
     }
-    return `${s.slice(0, 2)}***${s.slice(-2)}`;
-  };
-
-  const sanitizeIncomingTextForChannel = (rawText) => {
-    const trimmed = String(rawText || "").trim();
-    if (!trimmed) return "";
-    if (trimmed.startsWith("/")) return trimmed;
-    if (trimmed.includes("@") || /^[a-zA-Z0-9_-]{5,}$/.test(trimmed)) {
-      return maskUidOrEmail(trimmed);
-    }
-    return trimmed.slice(0, 300);
+    return `${s[0]}***${s[s.length - 1]}`;
   };
 
   const rollRandomBonusUpTo50 = () => {
@@ -158,7 +144,8 @@ export default async function handler(req, res) {
     users: {},
     verifiedUids: new Set(),
     boundEmailsByUser: {},
-    boundUidsByUser: {}
+    boundUidsByUser: {},
+    giveawayMemberCount: 0
   };
   const db = globalThis.__raptorGiveawayState;
 
@@ -376,72 +363,27 @@ export default async function handler(req, res) {
     }
   };
 
-  // Posts incoming user messages to the designated channel
-  const postUserMessageToChannel = async ({ from, rawText, contextLabel }) => {
-    if (!USER_MESSAGE_LOG_CHANNEL_ID) return;
-    const fullName = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "User";
-    const uname = from?.username ? `@${from.username}` : "No Username";
-    const safeMsg = sanitizeIncomingTextForChannel(rawText);
-
-    const msgLogText =
-      `📩 <b>USER MESSAGE LOG</b>\n` +
-      `━━━━━━━━━━━━━━━\n` +
-      `👤 <b>User:</b> ${escapeHtml(fullName)} (${escapeHtml(uname)})\n` +
-      `🆔 <b>TG ID:</b> <code>${escapeHtml(from?.id)}</code>\n` +
-      `📌 <b>Type:</b> ${escapeHtml(contextLabel)}\n` +
-      `💬 <b>Message:</b> <code>${escapeHtml(safeMsg)}</code>`;
-
-    await tg("sendMessage", {
-      chat_id: USER_MESSAGE_LOG_CHANNEL_ID,
-      text: msgLogText,
-      parse_mode: "HTML"
-    });
-  };
-
-  // All subscriptions notification channel @raptorpayy (NO promo code)
-  const postSubscriptionNotification = async ({ from, rawId, planTitle, statusText }) => {
+  // Posts ONLY when a user receives a giveaway/free membership (NO promo code)
+  const postGiveawayMembershipNotification = async ({ from, rawId, planTitle }) => {
     if (!SUBSCRIPTION_CHANNEL_ID) return;
-    const fullName = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "User";
-    const uname = from?.username ? `@${from.username}` : "No Username";
+    db.giveawayMemberCount = Number(db.giveawayMemberCount || 0) + 1;
+    const memberNumber = db.giveawayMemberCount;
+
+    const tgName = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "User";
+    const uname = from?.username ? `@${from.username}` : "";
     const maskedId = maskUidOrEmail(rawId);
 
     const subText =
-      `👑 <b>SUBSCRIPTION ALERT</b>\n` +
+      `👑 <b>GIVEAWAY MEMBERSHIP</b>\n` +
       `━━━━━━━━━━━━━━━\n` +
-      `👤 <b>User:</b> ${escapeHtml(fullName)} (${escapeHtml(uname)})\n` +
-      `🆔 <b>TG ID:</b> <code>${escapeHtml(from?.id)}</code>\n` +
-      `🔐 <b>ID / Email:</b> <code>${escapeHtml(maskedId)}</code>\n` +
-      `💎 <b>Plan:</b> ${escapeHtml(planTitle)}\n` +
-      `📌 <b>Status:</b> ${escapeHtml(statusText)}`;
+      `🔢 <b>Subscriber #:</b> <code>#${memberNumber}</code>\n` +
+      `👤 <b>Telegram Name:</b> ${escapeHtml(tgName)}${uname ? ` (${escapeHtml(uname)})` : ""}\n` +
+      `🎁 <b>Giveaway Plan:</b> ${escapeHtml(planTitle)}\n` +
+      `🔐 <b>ID / Email:</b> <code>${escapeHtml(maskedId)}</code>`;
 
     await tg("sendMessage", {
       chat_id: SUBSCRIPTION_CHANNEL_ID,
       text: subText,
-      parse_mode: "HTML"
-    });
-  };
-
-  // Activity Log (no promo code, masked UID/Email)
-  const postActivityLog = async ({ from, rawId, membershipTitle, statusText }) => {
-    const targetChat = ACTIVITY_CHANNEL_ID || adminId;
-    if (!targetChat || targetChat === SUBSCRIPTION_CHANNEL_ID) return;
-
-    const fullName = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "User";
-    const uname = from?.username ? `@${from.username}` : "No Username";
-    const maskedId = maskUidOrEmail(rawId);
-
-    const logText =
-      `⚡ <b>RAPTOR PAY ACTIVITIES</b>\n` +
-      `━━━━━━━━━━━━━━━\n` +
-      `👤 <b>User:</b> ${escapeHtml(fullName)} (${escapeHtml(uname)})\n` +
-      `🆔 <b>TG ID:</b> <code>${escapeHtml(from?.id)}</code>\n` +
-      `🔐 <b>ID / Email:</b> <code>${escapeHtml(maskedId)}</code>\n` +
-      `👑 <b>Plan:</b> ${escapeHtml(membershipTitle)}\n` +
-      `📌 <b>Status:</b> ${escapeHtml(statusText)}`;
-
-    await tg("sendMessage", {
-      chat_id: targetChat,
-      text: logText,
       parse_mode: "HTML"
     });
   };
@@ -754,18 +696,10 @@ export default async function handler(req, res) {
         bonusAmount: 0
       });
 
-      await postSubscriptionNotification({
+      await postGiveawayMembershipNotification({
         from: cq.from,
         rawId: user.primaryId,
-        planTitle: unlockedPlan.title,
-        statusText: `Unlocked (${formatPts(user.points)} pts) • ${fbRes.ok ? "Synced" : "Pending"}`
-      });
-
-      await postActivityLog({
-        from: cq.from,
-        rawId: user.primaryId,
-        membershipTitle: unlockedPlan.title,
-        statusText: `Redeemed (${formatPts(user.points)} pts) • ${fbRes.ok ? "Synced to App" : "Pending"}`
+        planTitle: unlockedPlan.title
       });
 
       await sendFreshScreen(
@@ -848,18 +782,10 @@ export default async function handler(req, res) {
         bonusAmount: 0
       });
 
-      await postSubscriptionNotification({
+      await postGiveawayMembershipNotification({
         from: cq.from,
         rawId: user.primaryId,
-        planTitle: selectedPlan.title,
-        statusText: `Activated (${formatPts(user.points)} pts) • ${fbRes.ok ? "Synced" : "Pending"}`
-      });
-
-      await postActivityLog({
-        from: cq.from,
-        rawId: user.primaryId,
-        membershipTitle: selectedPlan.title,
-        statusText: `Activated (${formatPts(user.points)} pts) • ${fbRes.ok ? "Synced to App" : "Pending"}`
+        planTitle: selectedPlan.title
       });
 
       await sendFreshScreen(
@@ -902,7 +828,7 @@ export default async function handler(req, res) {
         `💬 <b>SUPPORT</b>\n` +
           `━━━━━━━━━━━━━━━\n` +
           `Contact admin for help.\n` +
-          `Subscription Channel: ${escapeHtml(SUBSCRIPTION_CHANNEL_INVITE)}`,
+          `Giveaway Channel: ${escapeHtml(SUBSCRIPTION_CHANNEL_INVITE)}`,
         backOnlyKeyboard,
         cqMsgId
       );
@@ -918,18 +844,6 @@ export default async function handler(req, res) {
     const userId = msg.from?.id;
     const text = msg.text.trim();
     const user = getUser(userId);
-
-    const contextLabel = text.startsWith("/start")
-      ? "/start Command"
-      : user.awaitingUid
-      ? "ID / Email Input"
-      : "Chat Message";
-
-    await postUserMessageToChannel({
-      from: msg.from,
-      rawText: text,
-      contextLabel
-    });
 
     if (text.startsWith("/start")) {
       const refId = text.split(/\s+/)[1];
@@ -1038,20 +952,12 @@ export default async function handler(req, res) {
       });
 
       if (eligiblePlan) {
-        await postSubscriptionNotification({
+        await postGiveawayMembershipNotification({
           from: msg.from,
           rawId: cleanInput,
-          planTitle: eligiblePlan.title,
-          statusText: `Activated on Claim • ${fbSync.ok ? "Synced" : "Pending"}`
+          planTitle: eligiblePlan.title
         });
       }
-
-      await postActivityLog({
-        from: msg.from,
-        rawId: cleanInput,
-        membershipTitle: eligiblePlan ? eligiblePlan.title : "Bonus Only",
-        statusText: `Claimed • +₹${bonusAmount} Bonus • ${fbSync.ok ? "Synced" : "Pending"}`
-      });
 
       await sendFreshScreen(
         chatId,
