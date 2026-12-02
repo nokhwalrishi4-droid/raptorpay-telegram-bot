@@ -392,6 +392,7 @@ export default async function handler(req, res) {
     ]
   };
 
+  // Equal-sized clean grid buttons + compact Apply Now button
   const mainMenuKeyboard = {
     inline_keyboard: [
       [
@@ -408,7 +409,7 @@ export default async function handler(req, res) {
       ],
       [
         { text: "💬 Support", callback_data: "contact_support" },
-        { text: "🚀 RaptorPay Apply Now", url: APP_URL }
+        { text: "🚀 Apply Now", url: APP_URL }
       ]
     ]
   };
@@ -424,10 +425,8 @@ export default async function handler(req, res) {
         { text: "Dev ₹399 (50)", callback_data: "select_plan_p399" }
       ],
       [
-        { text: "Unlimited ₹499 (100)", callback_data: "select_plan_p499" }
-      ],
-      [
-        { text: "🚀 RaptorPay Apply Now", url: APP_URL }
+        { text: "Unlimited ₹499 (100)", callback_data: "select_plan_p499" },
+        { text: "🚀 Apply Now", url: APP_URL }
       ],
       [
         { text: "⬅️ Back", callback_data: "back_main" }
