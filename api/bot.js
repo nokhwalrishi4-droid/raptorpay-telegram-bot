@@ -1,9 +1,10 @@
 export default async function handler(req, res) {
   if (req.method !== "POST") {
-    return res.status(200).send("RAPTOR PAY Giveaway Bot Active");
+    return res.status(200).send("RAPTOR PAY Bot Active");
   }
 
-  const token = process.env.BOT_TOKEN || "9046788234:AAFpk-zQwTTV0_6PrIeo8MceuQSA8hY-TxQ";
+  const MAIN_TOKEN = process.env.BOT_TOKEN || "9046788234:AAFpk-zQwTTV0_6PrIeo8MceuQSA8hY-TxQ";
+  const SUPPORT_TOKEN = process.env.SUPPORT_BOT_TOKEN || "9133650751:AAGpr6BwY5PS2MA1dMFODGJmIO_dH-2AsKw";
   const adminId = String(process.env.ADMIN_ID || "5358005527");
   const botUsername = "raptorpayy_bot";
 
@@ -11,15 +12,166 @@ export default async function handler(req, res) {
   const FIREBASE_DB_URL = "https://quick-pay-3771c-default-rtdb.firebaseio.com";
   const ACTIVITY_CHANNEL_ID = "";
 
-  // Cohere AI Config (पहली key फेल होने पर apiKeys लिस्ट की अगली key चलेगी)
-  const AI_CONFIG = {
-    endpoint: process.env.AI_ENDPOINT || "https://api.cohere.ai/compatibility/v1/chat/completions",
-    apiKeys: [
-      process.env.COHERE_API_KEY || "F6rOc6mb9zXIbOfr69RfyBgFbBMMZ78HCbpLmyGa",
-      "F6rOc6mb9zXIbOfr69RfyBgFbBMMZ78HCbpLmyGa"
-    ].filter(Boolean),
-    model: process.env.AI_MODEL || "command-a-03-2025"
+  const REACT_AI_CONFIG = {
+    endpoint: "https://api.cohere.ai/compatibility/v1/chat/completions",
+    apiKey: "F6rOc6mb9zXIbOfr69RfyBgFbBMMZ78HCbpLmyGa",
+    apiKeys: ["F6rOc6mb9zXIbOfr69RfyBgFbBMMZ78HCbpLmyGa"],
+    model: "command-a-03-2025"
   };
+
+  // यदि URL में ?mode=support हो तो सपोर्ट मोड, वरना डिफ़ॉल्ट giveaway मोड
+  const isSupportMode = req.query?.mode === "support";
+
+  // =========================================================
+  // मोड 1: दूसरा बॉट (AI Help + Admin Online/Offline + Hindi/English)
+  // =========================================================
+  if (isSupportMode) {
+    globalThis.__raptorSupportBotState = globalThis.__raptorSupportBotState || {
+      adminOnline: false,
+      replyMap: {}
+    };
+    const state = globalThis.__raptorSupportBotState;
+
+    const tgSupport = async (method, payload) => {
+      try {
+        const r = await fetch(`https://api.telegram.org/bot${SUPPORT_TOKEN}/${method}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        return await r.json();
+      } catch {
+        return { ok: false };
+      }
+    };
+
+    const detectLang = (text = "") => {
+      if (/[\u0900-\u097F]/.test(text)) return "hi";
+      const hindiWords = /\b(kya|hai|hain|kaise|kahan|kab|kyun|mera|meri|mere|aap|tum|chahiye|nahi|haan|batao|karo|karna|milega|bhejo|sawal)\b/i;
+      if (hindiWords.test(text)) return "hi";
+      return "en";
+    };
+
+    const askAI = async (userText, lang) => {
+      const systemPrompt =
+        lang === "hi"
+          ? "आप RaptorPay के सहायक AI सपोर्ट असिस्टेंट हैं। सरल और स्पष्ट हिंदी में उत्तर दें।"
+          : "You are a helpful AI support assistant for RaptorPay. Reply clearly and concisely in English.";
+
+      const keys = REACT_AI_CONFIG.apiKeys?.length ? REACT_AI_CONFIG.apiKeys : [REACT_AI_CONFIG.apiKey];
+      for (const key of keys) {
+        if (!key) continue;
+        try {
+          const resp = await fetch(REACT_AI_CONFIG.endpoint, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${key}`
+            },
+            body: JSON.stringify({
+              model: REACT_AI_CONFIG.model,
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: userText }
+              ],
+              temperature: 0.4
+            })
+          });
+          if (!resp.ok) continue;
+          const data = await resp.json();
+          const reply = data?.choices?.[0]?.message?.content?.trim();
+          if (reply) return reply;
+        } catch {}
+      }
+
+      return lang === "hi"
+        ? "अभी AI से उत्तर नहीं मिल पाया है।"
+        : "Could not get an AI response right now.";
+    };
+
+    const msg = req.body?.message;
+    if (msg?.text) {
+      const chatId = msg.chat.id;
+      const senderId = String(msg.from?.id || "");
+      const text = msg.text.trim();
+      const lang = detectLang(text);
+      const fullName = [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ") || "User";
+
+      if (adminId && senderId === adminId) {
+        if (text === "/online") {
+          state.adminOnline = true;
+          await tgSupport("sendMessage", { chat_id: chatId, text: "Admin Status: ONLINE" });
+          return res.status(200).json({ ok: true });
+        }
+        if (text === "/offline") {
+          state.adminOnline = false;
+          await tgSupport("sendMessage", { chat_id: chatId, text: "Admin Status: OFFLINE" });
+          return res.status(200).json({ ok: true });
+        }
+        if (msg.reply_to_message) {
+          const targetUserId = state.replyMap[msg.reply_to_message.message_id];
+          if (targetUserId) {
+            await tgSupport("sendMessage", { chat_id: targetUserId, text: `Admin:\n${text}` });
+            await tgSupport("sendMessage", { chat_id: chatId, text: "Reply sent." });
+            return res.status(200).json({ ok: true });
+          }
+        }
+      }
+
+      if (text === "/start" || text === "/help") {
+        await tgSupport("sendMessage", {
+          chat_id: chatId,
+          text: state.adminOnline
+            ? (lang === "hi"
+                ? "एडमिन ऑनलाइन हैं, अब आप उनसे चैट कर सकते हैं।"
+                : "Admin is online, now you can chat with them.")
+            : (lang === "hi"
+                ? "यह एक AI सेवा है। एडमिन अभी ऑफलाइन हैं—आप अपना सवाल पूछ सकते हैं, और एडमिन के ऑनलाइन होने पर बाकी सवालों की जानकारी दी जाएगी।"
+                : "This is an AI service. The admin is currently offline—you can ask your question, and details for remaining queries will be provided once the admin is online.")
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (state.adminOnline) {
+        if (adminId) {
+          const fwd = await tgSupport("sendMessage", {
+            chat_id: adminId,
+            text: `Name: ${fullName}\nID: \`${senderId}\`\nMessage: ${text}`,
+            parse_mode: "Markdown"
+          });
+          if (fwd?.result?.message_id) {
+            state.replyMap[fwd.result.message_id] = senderId;
+          }
+        }
+        await tgSupport("sendMessage", {
+          chat_id: chatId,
+          text:
+            lang === "hi"
+              ? "एडमिन ऑनलाइन हैं, अब आप उनसे चैट कर सकते हैं।"
+              : "Admin is online, now you can chat with them."
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      const aiText = await askAI(text, lang);
+      const note =
+        lang === "hi"
+          ? "\n\nयह एक AI सेवा है। एडमिन अभी ऑफलाइन हैं, ऑनलाइन होने पर आपके बाकी सवालों की जानकारी दी जाएगी।"
+          : "\n\nThis is an AI service. The admin is currently offline; details for your remaining questions will be provided once the admin is online.";
+
+      await tgSupport("sendMessage", {
+        chat_id: chatId,
+        text: `${aiText}${note}`
+      });
+    }
+
+    return res.status(200).json({ ok: true });
+  }
+
+  // =========================================================
+  // मोड 2: मेन Giveaway बॉट (आपका मूल कोड)
+  // =========================================================
+  const token = MAIN_TOKEN;
 
   const CHANNELS = [
     {
@@ -112,15 +264,10 @@ export default async function handler(req, res) {
   globalThis.__raptorGiveawayState = globalThis.__raptorGiveawayState || {
     users: {},
     verifiedUids: new Set(),
-    first50GoldCount: 0,
-    adminOnline: false,
-    supportModeUsers: {},
-    replyMap: {}
+    first50GoldCount: 0
   };
   const db = globalThis.__raptorGiveawayState;
   db.uidOwners = db.uidOwners || {};
-  db.supportModeUsers = db.supportModeUsers || {};
-  db.replyMap = db.replyMap || {};
 
   const getUser = (userId) => {
     const id = String(userId);
@@ -152,86 +299,6 @@ export default async function handler(req, res) {
       console.error(`Telegram API Error (${method}):`, err);
       return { ok: false };
     }
-  };
-
-  const fbBase = () => FIREBASE_DB_URL.replace(/\/+$/, "");
-  const jsonHeaders = { "Content-Type": "application/json" };
-
-  const setAdminOnlineState = async (isOnline) => {
-    db.adminOnline = Boolean(isOnline);
-    if (!FIREBASE_DB_URL) return;
-    try {
-      await fetch(`${fbBase()}/botSupportState/admin.json`, {
-        method: "PUT",
-        headers: jsonHeaders,
-        body: JSON.stringify({
-          online: Boolean(isOnline),
-          updatedAt: new Date().toISOString()
-        })
-      });
-    } catch {}
-  };
-
-  const getAdminOnlineState = async () => {
-    if (FIREBASE_DB_URL) {
-      try {
-        const r = await fetch(`${fbBase()}/botSupportState/admin.json`);
-        if (r.ok) {
-          const d = await r.json();
-          if (d && typeof d.online === "boolean") {
-            db.adminOnline = d.online;
-            return d.online;
-          }
-        }
-      } catch {}
-    }
-    return Boolean(db.adminOnline);
-  };
-
-  // भाषा पहचान: Hindi या English
-  const detectLang = (text = "") => {
-    if (/[\u0900-\u097F]/.test(text)) return "hi";
-    const hindiWords = /\b(kya|hai|hain|kaise|kahan|kab|kyun|mera|meri|mere|aap|tum|chahiye|nahi|haan|batao|karo|karna|milega|bhejo|sawal|madad|sahayata)\b/i;
-    if (hindiWords.test(text)) return "hi";
-    return "en";
-  };
-
-  const askCohereAI = async (userText, lang) => {
-    const systemPrompt =
-      lang === "hi"
-        ? "आप RaptorPay के सहायक AI सपोर्ट असिस्टेंट हैं। यूजर के सवाल का स्पष्ट, सही और संक्षिप्त जवाब हिंदी में दें।"
-        : "You are a helpful AI support assistant for RaptorPay. Answer the user's question clearly and concisely in English.";
-
-    for (const key of AI_CONFIG.apiKeys) {
-      try {
-        const resp = await fetch(AI_CONFIG.endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${key}`
-          },
-          body: JSON.stringify({
-            model: AI_CONFIG.model,
-            messages: [
-              { role: "system", content: systemPrompt },
-              { role: "user", content: userText }
-            ],
-            temperature: 0.4
-          })
-        });
-
-        if (!resp.ok) continue;
-        const data = await resp.json();
-        const reply = data?.choices?.[0]?.message?.content?.trim();
-        if (reply) return reply;
-      } catch (err) {
-        console.error("Cohere AI attempt failed:", err);
-      }
-    }
-
-    return lang === "hi"
-      ? "अभी AI से उत्तर नहीं मिल पाया है।"
-      : "Could not get an AI response right now.";
   };
 
   const checkBothChannels = async (userId) => {
@@ -267,6 +334,9 @@ export default async function handler(req, res) {
     }
     return false;
   };
+
+  const fbBase = () => FIREBASE_DB_URL.replace(/\/+$/, "");
+  const jsonHeaders = { "Content-Type": "application/json" };
 
   const reserveUid = async (rawInput, telegramId) => {
     const dbKey = toDbKey(rawInput);
@@ -432,51 +502,6 @@ export default async function handler(req, res) {
     });
   };
 
-  const handleSupportMessage = async ({ chatId, senderId, text, from, lang }) => {
-    const isOnline = await getAdminOnlineState();
-    const fullName = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "User";
-
-    if (isOnline) {
-      if (adminId) {
-        const forwarded = await tg("sendMessage", {
-          chat_id: adminId,
-          text:
-            `💬 *Support Message*\n` +
-            `Name: ${fullName}\n` +
-            `ID: \`${senderId}\`\n` +
-            `Message: ${text}\n\n` +
-            `_(जवाब देने के लिए इस मैसेज पर Reply करें)_`,
-          parse_mode: "Markdown"
-        });
-        if (forwarded?.result?.message_id) {
-          db.replyMap[forwarded.result.message_id] = String(senderId);
-        }
-      }
-
-      await tg("sendMessage", {
-        chat_id: chatId,
-        text:
-          lang === "hi"
-            ? "एडमिन ऑनलाइन हैं, अब आप उनसे चैट कर सकते हैं। आपका मैसेज एडमिन को भेज दिया गया है।"
-            : "Admin is online, now you can chat with them. Your message has been sent to the admin.",
-        reply_markup: mainMenuKeyboard
-      });
-      return;
-    }
-
-    const aiReply = await askCohereAI(text, lang);
-    const offlineNote =
-      lang === "hi"
-        ? "\n\nयह एक AI सेवा है। एडमिन अभी ऑफलाइन हैं, ऑनलाइन होने पर आपके बाकी सवालों की जानकारी दी जाएगी।"
-        : "\n\nThis is an AI service. The admin is currently offline; details for your remaining questions will be provided once the admin is online.";
-
-    await tg("sendMessage", {
-      chat_id: chatId,
-      text: `${aiReply}${offlineNote}`,
-      reply_markup: mainMenuKeyboard
-    });
-  };
-
   const body = req.body || {};
 
   if (body.callback_query) {
@@ -492,7 +517,6 @@ export default async function handler(req, res) {
     await hydrateUser(userId, user);
 
     if (data === "verify_channels") {
-      delete db.supportModeUsers[String(userId)];
       const check = await checkBothChannels(userId);
       if (!check.ok) {
         await sendJoinGate(
@@ -524,7 +548,6 @@ export default async function handler(req, res) {
     }
 
     if (data === "claim_uid_start") {
-      delete db.supportModeUsers[String(userId)];
       if (user.uid && user.activePlanKey) {
         const currentPlan = PLANS[user.activePlanKey];
         await tg("sendMessage", {
@@ -557,7 +580,6 @@ export default async function handler(req, res) {
         reply_markup: mainMenuKeyboard
       });
     } else if (data === "refer_points") {
-      delete db.supportModeUsers[String(userId)];
       const shareLink = `https://t.me/${botUsername}?start=${userId}`;
       const p = user.points;
 
@@ -591,7 +613,6 @@ export default async function handler(req, res) {
         }
       });
     } else if (data === "redeem_by_points") {
-      delete db.supportModeUsers[String(userId)];
       if (!user.uid) {
         user.awaitingUid = true;
         await tg("sendMessage", {
@@ -656,7 +677,6 @@ export default async function handler(req, res) {
         reply_markup: mainMenuKeyboard
       });
     } else if (data === "plans_points") {
-      delete db.supportModeUsers[String(userId)];
       await tg("sendMessage", {
         chat_id: chatId,
         text:
@@ -677,7 +697,6 @@ export default async function handler(req, res) {
         reply_markup: mainMenuKeyboard
       });
     } else if (data === "how_it_works") {
-      delete db.supportModeUsers[String(userId)];
       await tg("sendMessage", {
         chat_id: chatId,
         text:
@@ -696,7 +715,6 @@ export default async function handler(req, res) {
         reply_markup: mainMenuKeyboard
       });
     } else if (data === "ref_history") {
-      delete db.supportModeUsers[String(userId)];
       let rows = [];
       if (FIREBASE_DB_URL) {
         try {
@@ -720,14 +738,10 @@ export default async function handler(req, res) {
         reply_markup: mainMenuKeyboard
       });
     } else if (data === "contact_support") {
-      db.supportModeUsers[String(userId)] = true;
-      user.awaitingUid = false;
-      const isOnline = await getAdminOnlineState();
       await tg("sendMessage", {
         chat_id: chatId,
-        text: isOnline
-          ? "एडमिन ऑनलाइन हैं, अब आप उनसे चैट कर सकते हैं। अपना मैसेज यहाँ लिखें।"
-          : "यह एक AI सेवा है। एडमिन अभी ऑफलाइन हैं—आप अपना सवाल यहाँ लिखें, और एडमिन के ऑनलाइन होने पर बाकी सवालों की जानकारी दी जाएगी।",
+        text: "  *Contact Support*\n\n                                               ",
+        parse_mode: "Markdown",
         reply_markup: mainMenuKeyboard
       });
     }
@@ -739,50 +753,11 @@ export default async function handler(req, res) {
   if (msg?.text) {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
-    const senderIdStr = String(userId || "");
     const text = msg.text.trim();
-    const lang = detectLang(text);
     const user = getUser(userId);
     await hydrateUser(userId, user);
 
-    // एडमिन द्वारा Online / Offline स्विच और रिप्लाई
-    if (adminId && senderIdStr === adminId) {
-      if (text === "/online") {
-        await setAdminOnlineState(true);
-        await tg("sendMessage", {
-          chat_id: chatId,
-          text: "Admin Status: ONLINE. Users will receive the admin online message and can chat."
-        });
-        return res.status(200).json({ ok: true });
-      }
-
-      if (text === "/offline") {
-        await setAdminOnlineState(false);
-        await tg("sendMessage", {
-          chat_id: chatId,
-          text: "Admin Status: OFFLINE. AI will answer questions with the offline notice."
-        });
-        return res.status(200).json({ ok: true });
-      }
-
-      if (msg.reply_to_message) {
-        const targetUserId = db.replyMap[msg.reply_to_message.message_id];
-        if (targetUserId) {
-          await tg("sendMessage", {
-            chat_id: targetUserId,
-            text: `Admin:\n${text}`
-          });
-          await tg("sendMessage", {
-            chat_id: chatId,
-            text: "Reply sent to user."
-          });
-          return res.status(200).json({ ok: true });
-        }
-      }
-    }
-
     if (text.startsWith("/start")) {
-      delete db.supportModeUsers[senderIdStr];
       const refId = text.split(/\s+/)[1];
       if (refId && String(refId) !== String(userId) && !user.referredBy) {
         user.referredBy = String(refId);
@@ -805,24 +780,6 @@ export default async function handler(req, res) {
         chatId,
         `  *RAPTOR PAY GIVEAWAY BOT*                   !\n1 Month Plans: Bronze  49 | Silver  99 | Gold  199 | Developer  399 | Unlimited  499`
       );
-      return res.status(200).json({ ok: true });
-    }
-
-    if (text === "/support" || text === "/help") {
-      db.supportModeUsers[senderIdStr] = true;
-      user.awaitingUid = false;
-      const isOnline = await getAdminOnlineState();
-      await tg("sendMessage", {
-        chat_id: chatId,
-        text: isOnline
-          ? (lang === "hi"
-              ? "एडमिन ऑनलाइन हैं, अब आप उनसे चैट कर सकते हैं।"
-              : "Admin is online, now you can chat with them.")
-          : (lang === "hi"
-              ? "यह एक AI सेवा है। एडमिन अभी ऑफलाइन हैं—आप अपना सवाल यहाँ पूछ सकते हैं, और एडमिन के ऑनलाइन होने पर बाकी सवालों की जानकारी दी जाएगी।"
-              : "This is an AI service. The admin is currently offline—you can ask your question here, and details for remaining queries will be provided once the admin is online."),
-        reply_markup: mainMenuKeyboard
-      });
       return res.status(200).json({ ok: true });
     }
 
@@ -908,16 +865,15 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
 
-    // यदि यूजर सपोर्ट मोड में है या सीधे सवाल पूछ रहा है
-    if (db.supportModeUsers[senderIdStr]) {
-      await handleSupportMessage({ chatId, senderId: userId, text, from: msg.from, lang });
-      return res.status(200).json({ ok: true });
-    }
-
     if (!user.joinedDone) {
       await sendJoinGate(chatId, "                            ,     *Verify & Unlock RaptorPay*      ");
     } else {
-      await handleSupportMessage({ chatId, senderId: userId, text, from: msg.from, lang });
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text: "                  RaptorPay                           ",
+        parse_mode: "Markdown",
+        reply_markup: mainMenuKeyboard
+      });
     }
   }
 
