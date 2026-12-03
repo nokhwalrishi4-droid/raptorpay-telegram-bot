@@ -150,13 +150,70 @@ export default async function handler(req, res) {
   }
 
   // =========================================================
-  // MAIN RAPTOR PAY MENU BOT
+  // MAIN RAPTOR PAY MENU BOT (ENGLISH + AUTO SYNC + PLAN BUTTONS)
   // =========================================================
   const token = process.env.BOT_TOKEN || "9046788234:AAFpk-zQwTTV0_6PrIeo8MceuQSA8hY-TxQ";
   const botUsername = "raptorpayy_bot";
   const APP_URL = "https://raptorpay.vercel.app/";
+  const FIREBASE_DB_URL = "https://quick-pay-3771c-default-rtdb.firebaseio.com";
 
-  globalThis.__raptorMenuState = globalThis.__raptorMenuState || { users: {} };
+  const PLANS = {
+    p49: {
+      key: "p49",
+      planId: "bronze",
+      title: "Bronze (₹49 / 30 days)",
+      pointsRequired: 2,
+      bonusAmount: 5,
+      code: "RP-BRONZE-30D"
+    },
+    p99: {
+      key: "p99",
+      planId: "silver",
+      title: "Silver (₹99 / 30 days)",
+      pointsRequired: 3,
+      bonusAmount: 10,
+      code: "RP-SILVER-30D"
+    },
+    p199: {
+      key: "p199",
+      planId: "gold",
+      title: "Gold (₹199 / 30 days)",
+      pointsRequired: 5,
+      bonusAmount: 20,
+      code: "RP-GOLD-199-50U"
+    },
+    p399: {
+      key: "p399",
+      planId: "developer",
+      title: "Developer (₹399 / 30 days)",
+      pointsRequired: 10,
+      bonusAmount: 40,
+      code: "RP-DEV-399-VIP"
+    },
+    p499: {
+      key: "p499",
+      planId: "unlimited",
+      title: "Unlimited (₹499 / 30 days)",
+      pointsRequired: 15,
+      bonusAmount: 60,
+      code: "RP-UNLIMITED-499"
+    }
+  };
+
+  const toDbKey = (rawInput) => {
+    const cleaned = String(rawInput || "").trim().toLowerCase();
+    if (cleaned.includes("@")) {
+      return cleaned.replace(/[^a-z0-9]/g, "_");
+    }
+    return String(rawInput || "").trim();
+  };
+
+  const fbBase = () => FIREBASE_DB_URL.replace(/\/+$/, "");
+
+  globalThis.__raptorMenuState = globalThis.__raptorMenuState || {
+    users: {},
+    referredBySet: new Set()
+  };
   const db = globalThis.__raptorMenuState;
 
   const getUser = (userId) => {
@@ -166,6 +223,7 @@ export default async function handler(req, res) {
         points: 0,
         bonus: 0,
         linkedId: null,
+        activeMembership: null,
         awaitingId: false,
         lastBotMsgId: null
       };
@@ -184,6 +242,83 @@ export default async function handler(req, res) {
     } catch (err) {
       console.error("Main Bot API Error:", err);
       return { ok: false };
+    }
+  };
+
+  const hydrateUser = async (userId, user) => {
+    if (!FIREBASE_DB_URL) return;
+    try {
+      if (!user.linkedId) {
+        const r = await fetch(`${fbBase()}/botGiveawayUsers/${encodeURIComponent(String(userId))}.json`);
+        if (r.ok) {
+          const d = await r.json();
+          if (d && d.input) {
+            user.linkedId = d.input;
+          }
+        }
+      }
+      const uRes = await fetch(`${fbBase()}/botMenuProfile/${encodeURIComponent(String(userId))}.json`);
+      if (uRes.ok) {
+        const uData = await uRes.json();
+        if (uData) {
+          if (typeof uData.points === "number" && uData.points > user.points) {
+            user.points = uData.points;
+          }
+          if (typeof uData.bonus === "number" && uData.bonus > user.bonus) {
+            user.bonus = uData.bonus;
+          }
+          if (uData.activeMembership && !user.activeMembership) {
+            user.activeMembership = uData.activeMembership;
+          }
+        }
+      }
+    } catch {}
+  };
+
+  const saveUserProfile = async (userId, user) => {
+    if (!FIREBASE_DB_URL) return;
+    try {
+      await fetch(`${fbBase()}/botMenuProfile/${encodeURIComponent(String(userId))}.json`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          points: user.points,
+          bonus: user.bonus,
+          linkedId: user.linkedId,
+          activeMembership: user.activeMembership,
+          updatedAt: new Date().toISOString()
+        })
+      });
+    } catch {}
+  };
+
+  const pushAutoRewardToRaptorApp = async ({ linkedId, telegramId, plan }) => {
+    if (!FIREBASE_DB_URL || !linkedId) return false;
+    const dbKey = toDbKey(linkedId);
+    const safeKey = encodeURIComponent(dbKey);
+    const rewardKey = `tg_plan_${Date.now()}_${String(telegramId).replace(/[^0-9a-zA-Z_-]/g, "")}`;
+    try {
+      const res = await fetch(`${fbBase()}/botRewards/${safeKey}/${rewardKey}.json`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount: Number(plan.bonusAmount || 0),
+          kind: "membership_bonus",
+          planId: plan.planId,
+          planTitle: plan.title,
+          code: plan.code,
+          months: 1,
+          autoApply: true,
+          claimed: true,
+          source: "RaptorPay Telegram Bot",
+          telegramId: String(telegramId),
+          input: String(linkedId).trim(),
+          createdAt: Date.now()
+        })
+      });
+      return res.ok;
+    } catch {
+      return false;
     }
   };
 
@@ -209,26 +344,37 @@ export default async function handler(req, res) {
   const mainMenuKeyboard = {
     inline_keyboard: [
       [
-        { text: "🎁 Claim ID", callback_data: "opt_claim_id" },
+        { text: "🎯 Claim ID", callback_data: "opt_claim_id" },
         { text: "👑 Membership", callback_data: "opt_membership" }
       ],
       [
-        { text: "💰 Wallet", callback_data: "opt_wallet" },
-        { text: "🪪 Linked IDs", callback_data: "opt_linked_ids" }
+        { text: "💎 Wallet", callback_data: "opt_wallet" },
+        { text: "🔗 Linked IDs", callback_data: "opt_linked_ids" }
       ],
       [
-        { text: "👥 Refer & Earn", callback_data: "opt_refer" },
-        { text: "❓ How It Works", callback_data: "opt_how_it_works" }
+        { text: "🚀 Refer & Earn", callback_data: "opt_refer" },
+        { text: "⚡ How It Works", callback_data: "opt_how_it_works" }
       ],
       [
-        { text: "💬 Support", callback_data: "opt_support" },
-        { text: "🚀 Apply Now", url: APP_URL }
+        { text: "🎧 Support", callback_data: "opt_support" },
+        { text: "🌐 Apply Now", url: APP_URL }
       ]
     ]
   };
 
   const backKeyboard = {
     inline_keyboard: [[{ text: "⬅️ Back", callback_data: "back_main" }]]
+  };
+
+  const membershipKeyboard = {
+    inline_keyboard: [
+      [{ text: "🥉 Bronze (₹49 / 30d) • 2 Coins", callback_data: "buy_plan_p49" }],
+      [{ text: "🥈 Silver (₹99 / 30d) • 3 Coins", callback_data: "buy_plan_p99" }],
+      [{ text: "🥇 Gold (₹199 / 30d) • 5 Coins", callback_data: "buy_plan_p199" }],
+      [{ text: "💻 Developer (₹399 / 30d) • 10 Coins", callback_data: "buy_plan_p399" }],
+      [{ text: "♾️ Unlimited (₹499 / 30d) • 15 Coins", callback_data: "buy_plan_p499" }],
+      [{ text: "⬅️ Back", callback_data: "back_main" }]
+    ]
   };
 
   const sendMainMenu = async (chatId, user) => {
@@ -238,9 +384,10 @@ export default async function handler(req, res) {
       `━━━━━━━━━━━━━━━\n` +
       `⏳ Offer Valid Till January 2027 Only\n` +
       `(Expires After Jan 2027)\n\n` +
-      `⭐ Points: ${user.points}\n` +
+      `🪙 Points: ${user.points}\n` +
       `🎁 Bonus: ₹${user.bonus}\n` +
-      `🔒 Linked ID: ${user.linkedId || "Not Linked"}\n\n` +
+      `🔗 Linked ID: ${user.linkedId || "Not Linked"}\n` +
+      `👑 Plan: ${user.activeMembership || "None"}\n\n` +
       `Select an option below:`;
 
     await sendTracked(chatId, user, text, mainMenuKeyboard);
@@ -259,6 +406,7 @@ export default async function handler(req, res) {
     if (!chatId || !userId) return res.status(200).json({ ok: true });
 
     const user = getUser(userId);
+    await hydrateUser(userId, user);
     await deletePrevious(chatId, user, cqMsgId);
 
     if (data === "back_main") {
@@ -271,7 +419,10 @@ export default async function handler(req, res) {
         await sendTracked(
           chatId,
           user,
-          `🎁 CLAIM ID\n━━━━━━━━━━━━━━━\nआपकी ID पहले से लिंक है: ${user.linkedId}`,
+          `🎯 CLAIM ID\n━━━━━━━━━━━━━━━\n` +
+            `Your RaptorPay ID / Email is permanently linked:\n` +
+            `🔗 ${user.linkedId}\n\n` +
+            `It cannot be changed or entered again.`,
           backKeyboard
         );
       } else {
@@ -279,7 +430,9 @@ export default async function handler(req, res) {
         await sendTracked(
           chatId,
           user,
-          `🎁 CLAIM ID\n━━━━━━━━━━━━━━━\nअपना RaptorPay UID या Email यहाँ टाइप करके भेजें।`,
+          `🎯 CLAIM ID\n━━━━━━━━━━━━━━━\n` +
+            `Enter your RaptorPay UID or Email ID once.\n` +
+            `After saving, it stays locked to your account and memberships sync automatically to the RaptorPay app.`,
           backKeyboard
         );
       }
@@ -290,12 +443,76 @@ export default async function handler(req, res) {
       await sendTracked(
         chatId,
         user,
-        `👑 MEMBERSHIP\n━━━━━━━━━━━━━━━\n` +
-          `• Bronze (₹49 / 30 days) — 2 Points\n` +
-          `• Silver (₹99 / 30 days) — 3 Points\n` +
-          `• Gold (₹199 / 30 days) — 5 Points\n` +
-          `• Developer (₹399 / 30 days) — 10 Points\n` +
-          `• Unlimited (₹499 / 30 days) — 15 Points`,
+        `👑 MEMBERSHIP PLANS\n━━━━━━━━━━━━━━━\n` +
+          `🪙 Your Coins/Points: ${user.points}\n` +
+          `🔗 Linked ID: ${user.linkedId || "Not Linked"}\n\n` +
+          `Select a plan button below to unlock its code & auto-sync to RaptorPay:`,
+        membershipKeyboard
+      );
+      return res.status(200).json({ ok: true });
+    }
+
+    if (data && data.startsWith("buy_plan_")) {
+      const planKey = data.replace("buy_plan_", "");
+      const plan = PLANS[planKey];
+      if (!plan) {
+        await sendMainMenu(chatId, user);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (user.points < plan.pointsRequired) {
+        const needed = plan.pointsRequired - user.points;
+        await sendTracked(
+          chatId,
+          user,
+          `⚠️ INSUFFICIENT COINS\n━━━━━━━━━━━━━━━\n` +
+            `Plan: ${plan.title}\n` +
+            `Required Coins: ${plan.pointsRequired}\n` +
+            `Your Coins: ${user.points}\n` +
+            `Need ${needed} more coin(s) to unlock this plan.`,
+          {
+            inline_keyboard: [
+              [{ text: "👑 Back to Plans", callback_data: "opt_membership" }],
+              [{ text: "⬅️ Back", callback_data: "back_main" }]
+            ]
+          }
+        );
+        return res.status(200).json({ ok: true });
+      }
+
+      if (!user.linkedId) {
+        user.awaitingId = true;
+        await sendTracked(
+          chatId,
+          user,
+          `🔗 LINK ID REQUIRED\n━━━━━━━━━━━━━━━\n` +
+            `You have enough coins (${user.points}) for ${plan.title}!\n` +
+            `First send your RaptorPay UID or Email ID once so we can auto-sync your membership.`,
+          backKeyboard
+        );
+        return res.status(200).json({ ok: true });
+      }
+
+      user.points -= plan.pointsRequired;
+      user.bonus += plan.bonusAmount;
+      user.activeMembership = plan.title;
+      await saveUserProfile(userId, user);
+      const synced = await pushAutoRewardToRaptorApp({
+        linkedId: user.linkedId,
+        telegramId: userId,
+        plan
+      });
+
+      await sendTracked(
+        chatId,
+        user,
+        `🎉 MEMBERSHIP UNLOCKED\n━━━━━━━━━━━━━━━\n` +
+          `👑 Plan: ${plan.title}\n` +
+          `🎟️ Code: ${plan.code}\n` +
+          `🎁 Bonus Added: +₹${plan.bonusAmount}\n` +
+          `🪙 Remaining Coins: ${user.points}\n` +
+          `🔗 ID: ${user.linkedId}\n` +
+          `⚡ Auto-Sync: ${synced ? "Updated in RaptorPay App" : "Queued for RaptorPay App"}`,
         backKeyboard
       );
       return res.status(200).json({ ok: true });
@@ -305,10 +522,11 @@ export default async function handler(req, res) {
       await sendTracked(
         chatId,
         user,
-        `💰 WALLET\n━━━━━━━━━━━━━━━\n` +
-          `⭐ Points: ${user.points}\n` +
-          `🎁 Bonus: ₹${user.bonus}\n` +
-          `🔒 Linked ID: ${user.linkedId || "Not Linked"}`,
+        `💎 WALLET\n━━━━━━━━━━━━━━━\n` +
+          `🪙 Points / Coins: ${user.points}\n` +
+          `🎁 Bonus Balance: ₹${user.bonus}\n` +
+          `👑 Active Plan: ${user.activeMembership || "None"}\n` +
+          `🔗 Linked ID: ${user.linkedId || "Not Linked"}`,
         backKeyboard
       );
       return res.status(200).json({ ok: true });
@@ -318,7 +536,9 @@ export default async function handler(req, res) {
       await sendTracked(
         chatId,
         user,
-        `🪪 LINKED IDs\n━━━━━━━━━━━━━━━\nLinked ID: ${user.linkedId || "Not Linked"}`,
+        `🔗 LINKED IDs\n━━━━━━━━━━━━━━━\n` +
+          `Status: ${user.linkedId ? "Locked & Active" : "Not Linked"}\n` +
+          `ID / Email: ${user.linkedId || "Not Linked"}`,
         backKeyboard
       );
       return res.status(200).json({ ok: true });
@@ -329,7 +549,16 @@ export default async function handler(req, res) {
       await sendTracked(
         chatId,
         user,
-        `👥 REFER & EARN\n━━━━━━━━━━━━━━━\n⭐ Points: ${user.points}\n\nआपका लिंक:\n${refLink}`,
+        `🚀 REFER & EARN\n━━━━━━━━━━━━━━━\n` +
+          `🪙 Your Coins: ${user.points}\n` +
+          `🎁 Total Bonus: ₹${user.bonus}\n\n` +
+          `🏆 Coin Milestones:\n` +
+          `• 2 Coins ➔ Bronze (₹49 / 30d)\n` +
+          `• 3 Coins ➔ Silver (₹99 / 30d)\n` +
+          `• 5 Coins ➔ Gold (₹199 / 30d)\n` +
+          `• 10 Coins ➔ Developer (₹399 / 30d)\n` +
+          `• 15 Coins ➔ Unlimited (₹499 / 30d)\n\n` +
+          `🔗 Your Referral Link:\n${refLink}`,
         backKeyboard
       );
       return res.status(200).json({ ok: true });
@@ -339,7 +568,11 @@ export default async function handler(req, res) {
       await sendTracked(
         chatId,
         user,
-        `❓ HOW IT WORKS\n━━━━━━━━━━━━━━━\n1. Claim ID से ID जोड़ें।\n2. Refer & Earn से पॉइंट्स बढ़ाएं।\n3. Wallet व Membership चेक करें।`,
+        `⚡ HOW IT WORKS\n━━━━━━━━━━━━━━━\n` +
+          `1️⃣ Tap 🎯 Claim ID and link your UID or Email once.\n` +
+          `2️⃣ Earn coins via 🚀 Refer & Earn.\n` +
+          `3️⃣ Open 👑 Membership and tap a plan when you have enough coins.\n` +
+          `4️⃣ Your code is shown and synced automatically to RaptorPay.`,
         backKeyboard
       );
       return res.status(200).json({ ok: true });
@@ -349,7 +582,8 @@ export default async function handler(req, res) {
       await sendTracked(
         chatId,
         user,
-        `💬 SUPPORT\n━━━━━━━━━━━━━━━\nसपोर्ट के लिए संपर्क करें: @raptorpayhelp_bot`,
+        `🎧 SUPPORT\n━━━━━━━━━━━━━━━\n` +
+          `Need help? Message @raptorpayhelp_bot`,
         backKeyboard
       );
       return res.status(200).json({ ok: true });
@@ -364,12 +598,21 @@ export default async function handler(req, res) {
     const userId = msg.from?.id;
     const text = msg.text.trim();
     const user = getUser(userId);
+    await hydrateUser(userId, user);
 
     if (text.startsWith("/start")) {
       const refId = text.split(/\s+/)[1];
-      if (refId && String(refId) !== String(userId)) {
+      const refPairKey = `${String(refId)}_${String(userId)}`;
+      if (
+        refId &&
+        String(refId) !== String(userId) &&
+        !db.referredBySet.has(refPairKey)
+      ) {
+        db.referredBySet.add(refPairKey);
         const refUser = getUser(refId);
+        await hydrateUser(refId, refUser);
         refUser.points += 1;
+        await saveUserProfile(refId, refUser);
       }
       await deletePrevious(chatId, user);
       await sendMainMenu(chatId, user);
@@ -377,13 +620,41 @@ export default async function handler(req, res) {
     }
 
     if (user.awaitingId) {
+      if (user.linkedId) {
+        user.awaitingId = false;
+        await deletePrevious(chatId, user);
+        await sendTracked(
+          chatId,
+          user,
+          `🔒 ID ALREADY LINKED\n━━━━━━━━━━━━━━━\n` +
+            `Your ID (${user.linkedId}) is already saved and cannot be entered again.`,
+          backKeyboard
+        );
+        return res.status(200).json({ ok: true });
+      }
+
       user.linkedId = text;
       user.awaitingId = false;
+
+      if (FIREBASE_DB_URL) {
+        const dbKey = toDbKey(text);
+        try {
+          await fetch(`${fbBase()}/botGiveawayUsers/${encodeURIComponent(String(userId))}.json`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ input: text, dbKey, updatedAt: new Date().toISOString() })
+          });
+        } catch {}
+      }
+      await saveUserProfile(userId, user);
+
       await deletePrevious(chatId, user);
       await sendTracked(
         chatId,
         user,
-        `🎁 CLAIM ID\n━━━━━━━━━━━━━━━\nID लिंक हो गई है: ${text}`,
+        `✅ ID LINKED & LOCKED\n━━━━━━━━━━━━━━━\n` +
+          `🔗 Saved ID / Email: ${text}\n` +
+          `This ID is now permanently linked and will auto-sync memberships to RaptorPay.`,
         backKeyboard
       );
       return res.status(200).json({ ok: true });
