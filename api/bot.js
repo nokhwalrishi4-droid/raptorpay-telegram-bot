@@ -1,21 +1,25 @@
 export default async function handler(req, res) {
   if (req.method !== "POST") {
-    return res.status(200).send("⚡ RAPTOR PAY Giveaway Bot Active");
+    return res.status(200).send("RAPTOR PAY Giveaway Bot Active");
   }
 
   const token = process.env.BOT_TOKEN || "9046788234:AAFpk-zQwTTV0_6PrIeo8MceuQSA8hY-TxQ";
-  const adminId = process.env.ADMIN_ID || "5358005527";
+  const adminId = String(process.env.ADMIN_ID || "5358005527");
   const botUsername = "raptorpayy_bot";
 
   const APP_URL = "https://raptorpay.vercel.app/";
   const FIREBASE_DB_URL = "https://quick-pay-3771c-default-rtdb.firebaseio.com";
+  const ACTIVITY_CHANNEL_ID = "";
 
-  // Giveaway membership channel (@raptorpayy)
-  const SUBSCRIPTION_CHANNEL_ID = process.env.SUBSCRIPTION_CHANNEL_ID || "@raptorpayy";
-  const SUBSCRIPTION_CHANNEL_INVITE = "https://t.me/raptorpayy";
-
-  const OFFER_VALID_TEXT = "⏳ Offer Valid Till January 2027 Only (Expires After Jan 2027)";
-  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+  // Cohere AI Config (पहली key फेल होने पर apiKeys लिस्ट की अगली key चलेगी)
+  const AI_CONFIG = {
+    endpoint: process.env.AI_ENDPOINT || "https://api.cohere.ai/compatibility/v1/chat/completions",
+    apiKeys: [
+      process.env.COHERE_API_KEY || "F6rOc6mb9zXIbOfr69RfyBgFbBMMZ78HCbpLmyGa",
+      "F6rOc6mb9zXIbOfr69RfyBgFbBMMZ78HCbpLmyGa"
+    ].filter(Boolean),
+    model: process.env.AI_MODEL || "command-a-03-2025"
+  };
 
   const CHANNELS = [
     {
@@ -26,7 +30,7 @@ export default async function handler(req, res) {
     },
     {
       name: "RaptorPay History Channel",
-      chatId: "@raptorpayy",
+      chatId: "",
       url: "https://t.me/+QyUcMHb-LOgzYjBl",
       verifyCheck: false
     }
@@ -35,9 +39,8 @@ export default async function handler(req, res) {
   const PLANS = {
     p49: {
       key: "p49",
-      tier: 1,
-      title: "Bronze (₹49 / 30 days)",
-      pointsRequired: 9,
+      title: "Bronze ( 49 / 30 days)",
+      pointsRequired: 2,
       code: "RP-BRONZE-30D",
       benefits: [
         "1 Month (30 Days) Validity",
@@ -47,9 +50,8 @@ export default async function handler(req, res) {
     },
     p99: {
       key: "p99",
-      tier: 2,
-      title: "Silver (₹99 / 30 days)",
-      pointsRequired: 12,
+      title: "Silver ( 99 / 30 days)",
+      pointsRequired: 3,
       code: "RP-SILVER-30D",
       benefits: [
         "1 Month (30 Days) Validity",
@@ -59,9 +61,8 @@ export default async function handler(req, res) {
     },
     p199: {
       key: "p199",
-      tier: 3,
-      title: "Gold (₹199 / 30 days)",
-      pointsRequired: 30,
+      title: "Gold ( 199 / 30 days)",
+      pointsRequired: 5,
       code: "RP-GOLD-199-50U",
       benefits: [
         "1 Month (30 Days) Validity",
@@ -71,9 +72,8 @@ export default async function handler(req, res) {
     },
     p399: {
       key: "p399",
-      tier: 4,
-      title: "Developer (₹399 / 30 days)",
-      pointsRequired: 50,
+      title: "Developer ( 399 / 30 days)",
+      pointsRequired: 10,
       code: "RP-DEV-399-VIP",
       benefits: [
         "1 Month (30 Days) Validity",
@@ -83,9 +83,8 @@ export default async function handler(req, res) {
     },
     p499: {
       key: "p499",
-      tier: 5,
-      title: "Unlimited (₹499 / 30 days)",
-      pointsRequired: 100,
+      title: "Unlimited ( 499 / 30 days)",
+      pointsRequired: 15,
       code: "RP-UNLIMITED-499",
       benefits: [
         "1 Month (30 Days) Validity",
@@ -95,20 +94,6 @@ export default async function handler(req, res) {
     }
   };
 
-  const escapeHtml = (val) =>
-    String(val ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-
-  const formatPts = (num) => {
-    const n = Number(num || 0);
-    return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, "");
-  };
-
-  const isEmailInput = (rawInput) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(rawInput || "").trim());
-
   const toDbKey = (rawInput) => {
     const cleaned = String(rawInput || "").trim().toLowerCase();
     if (cleaned.includes("@")) {
@@ -117,37 +102,25 @@ export default async function handler(req, res) {
     return String(rawInput || "").trim();
   };
 
-  // Shows start & end characters with *** in the middle (e.g. ab***d@gmail.com)
-  const maskUidOrEmail = (rawInput) => {
-    const s = String(rawInput || "").trim();
-    if (!s) return "N/A";
-    if (s.includes("@")) {
-      const [local, domain] = s.split("@");
-      const firstChar = local[0] || "";
-      const lastChar = local.length > 1 ? local[local.length - 1] : "";
-      return `${firstChar}***${lastChar}@${domain}`;
-    }
-    if (s.length <= 2) {
-      return `${s[0] || ""}***`;
-    }
-    return `${s[0]}***${s[s.length - 1]}`;
-  };
-
-  const rollRandomBonusUpTo50 = () => {
-    const isLucky50 = Math.random() < 0.1;
-    if (isLucky50) return 50;
-    const pool = [5, 10, 15, 20, 25, 30, 35, 40];
+  const rollRandomCreditsUpTo10 = () => {
+    const isLuckyTen = Math.random() < 0.12;
+    if (isLuckyTen) return 10;
+    const pool = [2, 3, 4, 5, 6, 7];
     return pool[Math.floor(Math.random() * pool.length)];
   };
 
   globalThis.__raptorGiveawayState = globalThis.__raptorGiveawayState || {
     users: {},
     verifiedUids: new Set(),
-    boundEmailsByUser: {},
-    boundUidsByUser: {},
-    giveawayMemberCount: 0
+    first50GoldCount: 0,
+    adminOnline: false,
+    supportModeUsers: {},
+    replyMap: {}
   };
   const db = globalThis.__raptorGiveawayState;
+  db.uidOwners = db.uidOwners || {};
+  db.supportModeUsers = db.supportModeUsers || {};
+  db.replyMap = db.replyMap || {};
 
   const getUser = (userId) => {
     const id = String(userId);
@@ -156,89 +129,15 @@ export default async function handler(req, res) {
         joinedDone: false,
         points: 0,
         uid: null,
-        email: null,
-        primaryId: null,
         dbKey: null,
         activePlanKey: null,
-        activePlanTier: 0,
-        planExpiresAt: 0,
         activeCode: null,
-        bonusReceived: 0,
-        claimedOnce: false,
+        creditsReceived: 0,
         referredBy: null,
-        referralRewarded: false,
-        awaitingUid: false,
-        lastBotMsgId: null,
-        refTransactions: []
+        awaitingUid: false
       };
     }
     return db.users[id];
-  };
-
-  const addRefTx = (user, label, deltaPoints, deltaBonus = 0) => {
-    user.refTransactions = user.refTransactions || [];
-    user.refTransactions.unshift({
-      tag: "REF",
-      label,
-      deltaPoints,
-      deltaBonus,
-      at: new Date().toISOString().slice(0, 16).replace("T", " ")
-    });
-    if (user.refTransactions.length > 15) {
-      user.refTransactions.length = 15;
-    }
-  };
-
-  const isPlanExpired = (user) => {
-    if (!user.activePlanKey || !user.planExpiresAt) return true;
-    return Date.now() >= Number(user.planExpiresAt);
-  };
-
-  const getHighestAffordablePlan = (points) => {
-    const p = Number(points || 0);
-    if (p >= PLANS.p499.pointsRequired) return PLANS.p499;
-    if (p >= PLANS.p399.pointsRequired) return PLANS.p399;
-    if (p >= PLANS.p199.pointsRequired) return PLANS.p199;
-    if (p >= PLANS.p99.pointsRequired) return PLANS.p99;
-    if (p >= PLANS.p49.pointsRequired) return PLANS.p49;
-    return null;
-  };
-
-  const evaluatePlanEligibility = (user, targetPlan) => {
-    const p = Number(user.points || 0);
-    const expired = isPlanExpired(user);
-    const currentTier = expired ? 0 : Number(user.activePlanTier || 0);
-
-    if (!expired && currentTier >= 5 && targetPlan.tier < 5) {
-      return {
-        allowed: false,
-        reason: "You already have Unlimited (₹499) active. Lower plans or transfers to others are not allowed."
-      };
-    }
-
-    if (!expired && user.activePlanKey === targetPlan.key) {
-      const remDays = Math.max(1, Math.ceil((user.planExpiresAt - Date.now()) / (24 * 60 * 60 * 1000)));
-      return {
-        allowed: false,
-        reason: `${targetPlan.title} is already active for this ID (${remDays}d left). Renewal is available after 30-day expiry.`
-      };
-    }
-
-    if (!expired && targetPlan.tier < currentTier) {
-      return {
-        allowed: false,
-        reason: "You can only upgrade to a higher plan than your active plan. Lower plans are not allowed."
-      };
-    }
-
-    if (p < targetPlan.pointsRequired) {
-      return {
-        allowed: false,
-        reason: `Need ${targetPlan.pointsRequired} points (you have ${formatPts(p)}).`
-      };
-    }
-
-    return { allowed: true, reason: "" };
   };
 
   const tg = async (method, payload) => {
@@ -255,29 +154,84 @@ export default async function handler(req, res) {
     }
   };
 
-  const clearPreviousBotMessage = async (chatId, user, fallbackMsgId = null) => {
-    const msgIdToDelete = user.lastBotMsgId || fallbackMsgId;
-    if (chatId && msgIdToDelete) {
-      await tg("deleteMessage", {
-        chat_id: chatId,
-        message_id: msgIdToDelete
+  const fbBase = () => FIREBASE_DB_URL.replace(/\/+$/, "");
+  const jsonHeaders = { "Content-Type": "application/json" };
+
+  const setAdminOnlineState = async (isOnline) => {
+    db.adminOnline = Boolean(isOnline);
+    if (!FIREBASE_DB_URL) return;
+    try {
+      await fetch(`${fbBase()}/botSupportState/admin.json`, {
+        method: "PUT",
+        headers: jsonHeaders,
+        body: JSON.stringify({
+          online: Boolean(isOnline),
+          updatedAt: new Date().toISOString()
+        })
       });
-      user.lastBotMsgId = null;
-    }
+    } catch {}
   };
 
-  const sendFreshScreen = async (chatId, user, text, replyMarkup, triggerMsgId = null) => {
-    await clearPreviousBotMessage(chatId, user, triggerMsgId);
-    const res = await tg("sendMessage", {
-      chat_id: chatId,
-      text,
-      parse_mode: "HTML",
-      reply_markup: replyMarkup
-    });
-    if (res?.ok && res?.result?.message_id) {
-      user.lastBotMsgId = res.result.message_id;
+  const getAdminOnlineState = async () => {
+    if (FIREBASE_DB_URL) {
+      try {
+        const r = await fetch(`${fbBase()}/botSupportState/admin.json`);
+        if (r.ok) {
+          const d = await r.json();
+          if (d && typeof d.online === "boolean") {
+            db.adminOnline = d.online;
+            return d.online;
+          }
+        }
+      } catch {}
     }
-    return res;
+    return Boolean(db.adminOnline);
+  };
+
+  // भाषा पहचान: Hindi या English
+  const detectLang = (text = "") => {
+    if (/[\u0900-\u097F]/.test(text)) return "hi";
+    const hindiWords = /\b(kya|hai|hain|kaise|kahan|kab|kyun|mera|meri|mere|aap|tum|chahiye|nahi|haan|batao|karo|karna|milega|bhejo|sawal|madad|sahayata)\b/i;
+    if (hindiWords.test(text)) return "hi";
+    return "en";
+  };
+
+  const askCohereAI = async (userText, lang) => {
+    const systemPrompt =
+      lang === "hi"
+        ? "आप RaptorPay के सहायक AI सपोर्ट असिस्टेंट हैं। यूजर के सवाल का स्पष्ट, सही और संक्षिप्त जवाब हिंदी में दें।"
+        : "You are a helpful AI support assistant for RaptorPay. Answer the user's question clearly and concisely in English.";
+
+    for (const key of AI_CONFIG.apiKeys) {
+      try {
+        const resp = await fetch(AI_CONFIG.endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${key}`
+          },
+          body: JSON.stringify({
+            model: AI_CONFIG.model,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userText }
+            ],
+            temperature: 0.4
+          })
+        });
+
+        if (!resp.ok) continue;
+        const data = await resp.json();
+        const reply = data?.choices?.[0]?.message?.content?.trim();
+        if (reply) return reply;
+      } catch (err) {
+        console.error("Cohere AI attempt failed:", err);
+      }
+    }
+
+    return lang === "hi"
+      ? "अभी AI से उत्तर नहीं मिल पाया है।"
+      : "Could not get an AI response right now.";
   };
 
   const checkBothChannels = async (userId) => {
@@ -298,7 +252,7 @@ export default async function handler(req, res) {
   const isUidAlreadyUsed = async (rawInput) => {
     const dbKey = toDbKey(rawInput);
     const upper = dbKey.toUpperCase();
-    if (db.verifiedUids.has(upper)) return true;
+    if (db.verifiedUids.has(upper)) return { telegramId: db.uidOwners[upper] || null };
 
     if (FIREBASE_DB_URL) {
       const base = FIREBASE_DB_URL.replace(/\/+$/, "");
@@ -307,17 +261,57 @@ export default async function handler(req, res) {
         const res = await fetch(`${base}/botGiveawayUsed/${safeKey}.json`);
         if (res.ok) {
           const data = await res.json();
-          if (data && data.verified) return true;
+          if (data && data.verified) return data;
         }
       } catch {}
     }
     return false;
   };
 
+  const reserveUid = async (rawInput, telegramId) => {
+    const dbKey = toDbKey(rawInput);
+    db.uidOwners[dbKey.toUpperCase()] = String(telegramId);
+    if (!FIREBASE_DB_URL) return;
+    const stamp = new Date().toISOString();
+    try {
+      await fetch(`${fbBase()}/botGiveawayUsed/${encodeURIComponent(dbKey)}.json`, {
+        method: "PUT", headers: jsonHeaders,
+        body: JSON.stringify({ verified: true, telegramId: String(telegramId), updatedAt: stamp })
+      });
+    } catch {}
+    try {
+      await fetch(`${fbBase()}/botGiveawayUsers/${encodeURIComponent(String(telegramId))}.json`, {
+        method: "PUT", headers: jsonHeaders,
+        body: JSON.stringify({ input: String(rawInput).trim(), dbKey, updatedAt: stamp })
+      });
+    } catch {}
+  };
+
+  const hydrateUser = async (userId, user) => {
+    if (user.uid || !FIREBASE_DB_URL) return;
+    try {
+      const r = await fetch(`${fbBase()}/botGiveawayUsers/${encodeURIComponent(String(userId))}.json`);
+      if (r.ok) {
+        const d = await r.json();
+        if (d && d.input) { user.uid = d.input; user.dbKey = d.dbKey || toDbKey(d.input); }
+      }
+    } catch {}
+  };
+
+  const recordReferral = async (refId, newUserId) => {
+    if (!FIREBASE_DB_URL) return;
+    try {
+      await fetch(`${fbBase()}/botReferrals/${encodeURIComponent(String(refId))}/${encodeURIComponent(String(newUserId))}.json`, {
+        method: "PUT", headers: jsonHeaders,
+        body: JSON.stringify({ userId: String(newUserId), points: 1, at: Date.now() })
+      });
+    } catch {}
+  };
+
   const PLAN_IDS = { p49: "bronze", p99: "silver", p199: "gold", p399: "developer", p499: "unlimited" };
 
-  const syncToRaptorFirebase = async ({ rawInput, telegramId, planObj, bonusAmount }) => {
-    if (!FIREBASE_DB_URL || !rawInput) return { ok: false, bonus: 0, dbKey: "" };
+  const syncToRaptorFirebase = async ({ rawInput, telegramId, planObj, credits }) => {
+    if (!FIREBASE_DB_URL || !rawInput) return { ok: false, wallet: 0, dbKey: "" };
     const base = FIREBASE_DB_URL.replace(/\/+$/, "");
     const trimmed = String(rawInput).trim();
     const dbKey = toDbKey(trimmed);
@@ -329,12 +323,11 @@ export default async function handler(req, res) {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          amount: Number(bonusAmount || 0),
-          walletType: "bonus",
+          amount: Number(credits || 0),
           kind: "bonus",
           planId: PLAN_IDS[planObj.key] || "",
           months: 1,
-          note: `Giveaway Bot Bonus - ${planObj.title}`,
+          note: `Giveaway Bot - ${planObj.title}`,
           source: "RaptorPay Giveaway Bot",
           telegramId: String(telegramId),
           input: trimmed,
@@ -356,129 +349,132 @@ export default async function handler(req, res) {
         });
       }
 
-      return { ok: rewardRes.ok, bonus: Number(bonusAmount || 0), dbKey };
+      return { ok: rewardRes.ok, wallet: Number(credits || 0), dbKey };
     } catch (err) {
       console.error("Firebase Sync Error:", err);
-      return { ok: false, bonus: 0, dbKey };
+      return { ok: false, wallet: 0, dbKey };
     }
   };
 
-  // Posts ONLY when a user receives a giveaway/free membership (NO promo code)
-  const postGiveawayMembershipNotification = async ({ from, rawId, planTitle }) => {
-    if (!SUBSCRIPTION_CHANNEL_ID) return;
-    db.giveawayMemberCount = Number(db.giveawayMemberCount || 0) + 1;
-    const memberNumber = db.giveawayMemberCount;
+  const BOT_DISPLAY_NAME = "RaptorPay Giveaway Bot";
 
-    const tgName = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "User";
-    const uname = from?.username ? `@${from.username}` : "";
-    const maskedId = maskUidOrEmail(rawId);
+  const maskIdentity = (raw) => {
+    const v = String(raw || "").trim();
+    if (!v) return "****";
+    const at = v.lastIndexOf("@");
+    if (at > 0) {
+      const name = v.slice(0, at);
+      const domain = v.slice(at + 1);
+      const show = Math.min(3, Math.max(1, Math.floor(name.length / 2)));
+      return `${name.slice(0, show)}****@${domain}`;
+    }
+    return `${v.slice(0, 3)}*******`;
+  };
 
-    const subText =
-      `👑 <b>GIVEAWAY MEMBERSHIP</b>\n` +
-      `━━━━━━━━━━━━━━━\n` +
-      `🔢 <b>Subscriber #:</b> <code>#${memberNumber}</code>\n` +
-      `👤 <b>Telegram Name:</b> ${escapeHtml(tgName)}${uname ? ` (${escapeHtml(uname)})` : ""}\n` +
-      `🎁 <b>Giveaway Plan:</b> ${escapeHtml(planTitle)}\n` +
-      `🔐 <b>ID / Email:</b> <code>${escapeHtml(maskedId)}</code>`;
+  const postActivityLog = async ({ uid, membershipTitle, credits, ok }) => {
+    if (!ok) return;
+    const logText =
+      `*RAPTOR PAY ACTIVITY*\n` +
+      `\n` +
+      `*User:* \`${maskIdentity(uid)}\`\n` +
+      `*Membership:* ${membershipTitle}\n` +
+      `*Credits:* +${Number(credits || 0)}\n` +
+      `*Bot:* \`${BOT_DISPLAY_NAME} (@${botUsername})\`\n` +
+      `*Status:* Verified | Success`;
 
-    await tg("sendMessage", {
-      chat_id: SUBSCRIPTION_CHANNEL_ID,
-      text: subText,
-      parse_mode: "HTML"
-    });
+    if (ACTIVITY_CHANNEL_ID) {
+      await tg("sendMessage", { chat_id: ACTIVITY_CHANNEL_ID, text: logText, parse_mode: "Markdown" });
+    } else if (adminId) {
+      await tg("sendMessage", { chat_id: adminId, text: logText, parse_mode: "Markdown" });
+    }
   };
 
   const joinGateKeyboard = {
     inline_keyboard: [
-      ...CHANNELS.map((ch) => [{ text: `📢 ${ch.name}`, url: ch.url }]),
-      [{ text: "✅ Verify & Unlock", callback_data: "verify_channels" }]
+      ...CHANNELS.map((ch) => [{ text: `  Join ${ch.name}`, url: ch.url }]),
+      [{ text: "  Verify & Unlock RaptorPay", callback_data: "verify_channels" }]
     ]
   };
 
   const mainMenuKeyboard = {
     inline_keyboard: [
       [
-        { text: "🎁 Claim ID", callback_data: "claim_uid_start" },
-        { text: "👑 Membership", callback_data: "plans_points" }
+        { text: "  Claim Membership / UID", callback_data: "claim_uid_start" },
+        { text: "  Refer & Earn Points", callback_data: "refer_points" }
       ],
       [
-        { text: "💰 Wallet", callback_data: "open_wallet" },
-        { text: "🪪 Linked IDs", callback_data: "my_linked_ids" }
+        { text: "  Plans & Points", callback_data: "plans_points" },
+        { text: "  How It Works", callback_data: "how_it_works" }
       ],
       [
-        { text: "👥 Refer & Earn", callback_data: "refer_points" },
-        { text: "❓ How It Works", callback_data: "how_it_works" }
+        { text: "  RaptorPay Apply Now", url: APP_URL }
       ],
       [
-        { text: "💬 Support", callback_data: "contact_support" },
-        { text: "🚀 Apply Now", url: APP_URL }
+        { text: "  Referral History", callback_data: "ref_history" }
+      ],
+      [
+        { text: "  Contact Support", callback_data: "contact_support" }
       ]
     ]
   };
 
-  const membershipKeyboard = {
-    inline_keyboard: [
-      [
-        { text: "Bronze ₹49 (9)", callback_data: "select_plan_p49" },
-        { text: "Silver ₹99 (12)", callback_data: "select_plan_p99" }
-      ],
-      [
-        { text: "Gold ₹199 (30)", callback_data: "select_plan_p199" },
-        { text: "Dev ₹399 (50)", callback_data: "select_plan_p399" }
-      ],
-      [
-        { text: "Unlimited ₹499 (100)", callback_data: "select_plan_p499" },
-        { text: "🚀 Apply Now", url: APP_URL }
-      ],
-      [
-        { text: "⬅️ Back", callback_data: "back_main" }
-      ]
-    ]
+  const sendJoinGate = async (chatId, note = "") => {
+    await tg("sendMessage", {
+      chat_id: chatId,
+      text:
+        `  *RAPTOR PAY GIVEAWAY BOT*  \n` +
+        `                    \n` +
+        `${note ? `${note}\n\n` : ""}` +
+        `1   *Step 1:*                              \n` +
+        `2   *Step 2:*                  *Verify & Unlock RaptorPay*      `,
+      parse_mode: "Markdown",
+      reply_markup: joinGateKeyboard
+    });
   };
 
-  const backOnlyKeyboard = {
-    inline_keyboard: [
-      [{ text: "⬅️ Back", callback_data: "back_main" }]
-    ]
-  };
+  const handleSupportMessage = async ({ chatId, senderId, text, from, lang }) => {
+    const isOnline = await getAdminOnlineState();
+    const fullName = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "User";
 
-  const referKeyboard = {
-    inline_keyboard: [
-      [{ text: "🏆 Redeem Points", callback_data: "redeem_by_points" }],
-      [{ text: "⬅️ Back", callback_data: "back_main" }]
-    ]
-  };
+    if (isOnline) {
+      if (adminId) {
+        const forwarded = await tg("sendMessage", {
+          chat_id: adminId,
+          text:
+            `💬 *Support Message*\n` +
+            `Name: ${fullName}\n` +
+            `ID: \`${senderId}\`\n` +
+            `Message: ${text}\n\n` +
+            `_(जवाब देने के लिए इस मैसेज पर Reply करें)_`,
+          parse_mode: "Markdown"
+        });
+        if (forwarded?.result?.message_id) {
+          db.replyMap[forwarded.result.message_id] = String(senderId);
+        }
+      }
 
-  const sendJoinGate = async (chatId, user, note = "", triggerMsgId = null) => {
-    await sendFreshScreen(
-      chatId,
-      user,
-      `⚡ <b>RAPTOR PAY GIVEAWAY</b>\n` +
-        `━━━━━━━━━━━━━━━\n` +
-        `${OFFER_VALID_TEXT}\n` +
-        `${note ? `\n${escapeHtml(note)}\n` : "\n"}` +
-        `1. Join required channels\n` +
-        `2. Tap <b>Verify & Unlock</b>`,
-      joinGateKeyboard,
-      triggerMsgId
-    );
-  };
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text:
+          lang === "hi"
+            ? "एडमिन ऑनलाइन हैं, अब आप उनसे चैट कर सकते हैं। आपका मैसेज एडमिन को भेज दिया गया है।"
+            : "Admin is online, now you can chat with them. Your message has been sent to the admin.",
+        reply_markup: mainMenuKeyboard
+      });
+      return;
+    }
 
-  const sendMainMenu = async (chatId, user, triggerMsgId = null) => {
-    const boundInfo = user.primaryId ? `<code>${escapeHtml(user.primaryId)}</code>` : "Not Linked";
-    await sendFreshScreen(
-      chatId,
-      user,
-      `⚡ <b>RAPTOR PAY MENU</b>\n` +
-        `━━━━━━━━━━━━━━━\n` +
-        `${OFFER_VALID_TEXT}\n\n` +
-        `⭐ <b>Points:</b> <code>${escapeHtml(formatPts(user.points))}</code>\n` +
-        `🎁 <b>Bonus:</b> <code>₹${escapeHtml(formatPts(user.bonusReceived))}</code>\n` +
-        `🔐 <b>Linked ID:</b> ${boundInfo}\n\n` +
-        `Select an option below:`,
-      mainMenuKeyboard,
-      triggerMsgId
-    );
+    const aiReply = await askCohereAI(text, lang);
+    const offlineNote =
+      lang === "hi"
+        ? "\n\nयह एक AI सेवा है। एडमिन अभी ऑफलाइन हैं, ऑनलाइन होने पर आपके बाकी सवालों की जानकारी दी जाएगी।"
+        : "\n\nThis is an AI service. The admin is currently offline; details for your remaining questions will be provided once the admin is online.";
+
+    await tg("sendMessage", {
+      chat_id: chatId,
+      text: `${aiReply}${offlineNote}`,
+      reply_markup: mainMenuKeyboard
+    });
   };
 
   const body = req.body || {};
@@ -486,7 +482,6 @@ export default async function handler(req, res) {
   if (body.callback_query) {
     const cq = body.callback_query;
     const chatId = cq.message?.chat?.id;
-    const cqMsgId = cq.message?.message_id;
     const userId = cq.from?.id;
     const data = cq.data;
 
@@ -494,344 +489,247 @@ export default async function handler(req, res) {
     if (!chatId || !userId) return res.status(200).json({ ok: true });
 
     const user = getUser(userId);
+    await hydrateUser(userId, user);
 
     if (data === "verify_channels") {
+      delete db.supportModeUsers[String(userId)];
       const check = await checkBothChannels(userId);
       if (!check.ok) {
         await sendJoinGate(
           chatId,
-          user,
-          "⚠️ Channels not joined yet. Join first and tap Verify & Unlock.",
-          cqMsgId
+          "                            ,     *Verify & Unlock RaptorPay*      "
         );
         return res.status(200).json({ ok: true });
       }
 
       user.joinedDone = true;
-
-      if (user.referredBy && !user.referralRewarded) {
-        user.referralRewarded = true;
-        const refUser = getUser(user.referredBy);
-        refUser.points = Number((Number(refUser.points || 0) + 1).toFixed(2));
-        addRefTx(refUser, `REF Join (${userId})`, +1, 0);
-        await tg("sendMessage", {
-          chat_id: user.referredBy,
-          text:
-            `🎉 <b>REF +1 Referral Point</b>\n` +
-            `⭐ <b>Total Points:</b> <code>${escapeHtml(formatPts(refUser.points))}</code>`,
-          parse_mode: "HTML"
-        });
-      }
-
-      await sendMainMenu(chatId, user, cqMsgId);
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text:
+          `  *RAPTOR PAY ACCESS UNLOCKED*  \n` +
+          `                    \n` +
+          `                         !\n` +
+          `  *                  :* \`${user.points}\`\n` +
+          `  *First 50 Users:* Gold ( 199 / 30 days)     \n\n` +
+          `                     UID    Email                       :`,
+        parse_mode: "Markdown",
+        reply_markup: mainMenuKeyboard
+      });
       return res.status(200).json({ ok: true });
     }
 
     if (!user.joinedDone) {
-      await sendJoinGate(chatId, user, "🔒 Join channels and verify first.", cqMsgId);
-      return res.status(200).json({ ok: true });
-    }
-
-    if (data === "back_main") {
-      user.awaitingUid = false;
-      await sendMainMenu(chatId, user, cqMsgId);
-      return res.status(200).json({ ok: true });
-    }
-
-    if (data === "my_linked_ids") {
-      const linkedEmail = user.email || db.boundEmailsByUser[String(userId)] || "Not Added";
-      const linkedUid = user.uid || db.boundUidsByUser[String(userId)] || "Not Added";
-
-      await sendFreshScreen(
-        chatId,
-        user,
-        `🪪 <b>YOUR LINKED EMAIL & UID</b>\n` +
-          `━━━━━━━━━━━━━━━\n` +
-          `📧 <b>Email ID:</b> <code>${escapeHtml(linkedEmail)}</code>\n` +
-          `🆔 <b>RaptorPay UID:</b> <code>${escapeHtml(linkedUid)}</code>\n\n` +
-          `Only one Email ID and one UID can be added.`,
-        backOnlyKeyboard,
-        cqMsgId
-      );
-      return res.status(200).json({ ok: true });
-    }
-
-    if (data === "open_wallet") {
-      const txLines =
-        user.refTransactions && user.refTransactions.length
-          ? user.refTransactions
-              .slice(0, 8)
-              .map(
-                (t) =>
-                  `• <code>REF</code> <code>${escapeHtml(t.at)}</code> — ${escapeHtml(t.label)} (${t.deltaPoints >= 0 ? `+${formatPts(t.deltaPoints)}` : formatPts(t.deltaPoints)} pts${t.deltaBonus ? `, +₹${formatPts(t.deltaBonus)} bonus` : ""})`
-              )
-              .join("\n")
-          : "• <code>REF</code> No referral history yet.";
-
-      await sendFreshScreen(
-        chatId,
-        user,
-        `💰 <b>WALLET & REFERRING TRANSACTION HISTORY</b>\n` +
-          `━━━━━━━━━━━━━━━\n` +
-          `⭐ <b>Points:</b> <code>${escapeHtml(formatPts(user.points))}</code>\n` +
-          `🎁 <b>Bonus Balance:</b> <code>₹${escapeHtml(formatPts(user.bonusReceived))}</code>\n` +
-          `🔐 <b>Bound ID:</b> <code>${escapeHtml(user.primaryId || "Not Linked")}</code>\n\n` +
-          `📜 <b>Referring Transaction History (REF):</b>\n${txLines}`,
-        backOnlyKeyboard,
-        cqMsgId
-      );
+      await sendJoinGate(chatId, "                            ,     Verify      ");
       return res.status(200).json({ ok: true });
     }
 
     if (data === "claim_uid_start") {
-      if (user.claimedOnce && user.primaryId) {
-        const currentPlan = user.activePlanKey ? PLANS[user.activePlanKey] : null;
-        await sendFreshScreen(
-          chatId,
-          user,
-          `✅ <b>ALREADY CLAIMED (ONE-TIME LIMIT)</b>\n` +
-            `━━━━━━━━━━━━━━━\n` +
-            `🔐 <b>Bound ID:</b> <code>${escapeHtml(user.primaryId)}</code>\n` +
-            `👑 <b>Plan:</b> ${escapeHtml(currentPlan ? currentPlan.title : "None (Need Points)")}\n` +
-            `🎁 <b>Bonus:</b> <code>₹${escapeHtml(formatPts(user.bonusReceived))}</code>`,
-          backOnlyKeyboard,
-          cqMsgId
-        );
+      delete db.supportModeUsers[String(userId)];
+      if (user.uid && user.activePlanKey) {
+        const currentPlan = PLANS[user.activePlanKey];
+        await tg("sendMessage", {
+          chat_id: chatId,
+          text:
+            `  *                                    !*\n` +
+            `                    \n` +
+            `  *RaptorPay UID / Email:* \`${user.uid}\`\n` +
+            `  *Plan:* ${currentPlan.title}\n` +
+            `   *Code:* \`${currentPlan.code}\`\n` +
+            `  *Credits Received:* +${user.creditsReceived}\n` +
+            `  *Message:*      *RaptorPay Giveaway Bot*                       `,
+          parse_mode: "Markdown",
+          reply_markup: mainMenuKeyboard
+        });
         return res.status(200).json({ ok: true });
       }
 
       user.awaitingUid = true;
-      await sendFreshScreen(
-        chatId,
-        user,
-        `🎁 <b>BIND & CLAIM BONUS</b>\n` +
-          `━━━━━━━━━━━━━━━\n` +
-          `${OFFER_VALID_TEXT}\n\n` +
-          `Send your <b>RaptorPay UID</b> or <b>Email</b>.\n` +
-          `• Only <b>1 Email & 1 UID</b> allowed\n` +
-          `• One claim per user (no second claim)\n` +
-          `• Unlocks <b>up to ₹50 Bonus</b>`,
-        backOnlyKeyboard,
-        cqMsgId
-      );
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text:
+          `  *CLAIM YOUR RAPTOR PAY MEMBERSHIP*\n` +
+          `                    \n` +
+          `       *RaptorPay UID*    *Email*            \n` +
+          `         :    UID / Email                                 \n` +
+          `   UID/Email          ,                                  \n` +
+          `                                                          `,
+        parse_mode: "Markdown",
+        reply_markup: mainMenuKeyboard
+      });
     } else if (data === "refer_points") {
+      delete db.supportModeUsers[String(userId)];
       const shareLink = `https://t.me/${botUsername}?start=${userId}`;
-      const p = Number(user.points || 0);
+      const p = user.points;
 
-      let nextGoalText = "9 pts = Bronze ₹49";
-      if (p >= 100) nextGoalText = "Top plan Unlimited ₹499 unlocked";
-      else if (p >= 50) nextGoalText = `100 pts = Unlimited ₹499 (${formatPts(100 - p)} left)`;
-      else if (p >= 30) nextGoalText = `50 pts = Dev ₹399 (${formatPts(50 - p)} left)`;
-      else if (p >= 12) nextGoalText = `30 pts = Gold ₹199 (${formatPts(30 - p)} left)`;
-      else if (p >= 9) nextGoalText = `12 pts = Silver ₹99 (${formatPts(12 - p)} left)`;
+      let nextGoalText = "2            Bronze ( 49 / 30 days)       ";
+      if (p >= 15) nextGoalText = "Top plan Unlimited ( 499 / 30 days) unlocked";
+      else if (p >= 10) nextGoalText = `15 points = Unlimited ( 499 / 30 days) (${15 - p} more)`;
+      else if (p >= 5) nextGoalText = `10            Developer ( 399 / 30 days) (${10 - p}         )`;
+      else if (p >= 3) nextGoalText = `5            Gold ( 199 / 30 days) (${5 - p}         )`;
+      else if (p >= 2) nextGoalText = `3            Silver ( 99 / 30 days) (${3 - p}         )`;
 
-      await sendFreshScreen(
-        chatId,
-        user,
-        `👥 <b>REFER & EARN</b>\n` +
-          `━━━━━━━━━━━━━━━\n` +
-          `⭐ <b>Points:</b> <code>${escapeHtml(formatPts(p))}</code>\n` +
-          `🎯 <b>Next:</b> ${escapeHtml(nextGoalText)}\n\n` +
-          `9 pts = Bronze ₹49\n` +
-          `12 pts = Silver ₹99\n` +
-          `30 pts = Gold ₹199\n` +
-          `50 pts = Dev ₹399\n` +
-          `100 pts = Unlimited ₹499\n\n` +
-          `🔗 <b>Invite Link:</b>\n<code>${escapeHtml(shareLink)}</code>`,
-        referKeyboard,
-        cqMsgId
-      );
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text:
+          `  *RAPTOR PAY REFER & EARN (LIFETIME POINTS)*\n` +
+          `                    \n` +
+          `  *                :* \`${p}\`\n` +
+          `  *           :* ${nextGoalText}\n\n` +
+          `  *2 Points* = Bronze ( 49 / 30 days)\n` +
+          `  *3 Points* = Silver ( 99 / 30 days)\n` +
+          `  *5 Points* = Gold ( 199 / 30 days)\n` +
+          `  *10 Points* = Developer ( 399 / 30 days)\n` +
+          `  *15 Points* = Unlimited ( 499 / 30 days)\n\n` +
+          `  *     RaptorPay           :*\n\`${shareLink}\``,
+        parse_mode: "Markdown",
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "  Redeem By My Points", callback_data: "redeem_by_points" }],
+            [{ text: "  RaptorPay Apply Now", url: APP_URL }],
+            [{ text: "  Main Menu", callback_data: "verify_channels" }]
+          ]
+        }
+      });
     } else if (data === "redeem_by_points") {
-      if (!user.primaryId) {
+      delete db.supportModeUsers[String(userId)];
+      if (!user.uid) {
         user.awaitingUid = true;
-        await sendFreshScreen(
-          chatId,
-          user,
-          `⚠️ Bind your <b>RaptorPay UID</b> or <b>Email</b> first.`,
-          backOnlyKeyboard,
-          cqMsgId
-        );
+        await tg("sendMessage", {
+          chat_id: chatId,
+          text:
+            `            *RaptorPay UID*    *Email*      ,                                    `,
+          parse_mode: "Markdown",
+          reply_markup: mainMenuKeyboard
+        });
         return res.status(200).json({ ok: true });
       }
 
-      const unlockedPlan = getHighestAffordablePlan(user.points);
+      let unlockedPlan = null;
+      if (user.points >= 15) unlockedPlan = PLANS.p499;
+      else if (user.points >= 10) unlockedPlan = PLANS.p399;
+      else if (user.points >= 5) unlockedPlan = PLANS.p199;
+      else if (user.points >= 3) unlockedPlan = PLANS.p99;
+      else if (user.points >= 2) unlockedPlan = PLANS.p49;
+
       if (!unlockedPlan) {
-        await sendFreshScreen(
-          chatId,
-          user,
-          `🔒 <b>NOT ENOUGH POINTS</b>\n` +
-            `━━━━━━━━━━━━━━━\n` +
-            `You have <code>${escapeHtml(formatPts(user.points))}</code> pts.\n` +
-            `Need at least <b>9 pts</b> for Bronze ₹49.`,
-          backOnlyKeyboard,
-          cqMsgId
-        );
+        await tg("sendMessage", {
+          chat_id: chatId,
+          text:
+            `   *              *\n\n` +
+            `         \`${user.points}\`                                       *2        *       (Bronze  49 / 30 days) `,
+          parse_mode: "Markdown",
+          reply_markup: mainMenuKeyboard
+        });
         return res.status(200).json({ ok: true });
       }
 
-      const elig = evaluatePlanEligibility(user, unlockedPlan);
-      if (!elig.allowed) {
-        await sendFreshScreen(
-          chatId,
-          user,
-          `🔒 <b>CANNOT REDEEM</b>\n` +
-            `━━━━━━━━━━━━━━━\n` +
-            `${escapeHtml(elig.reason)}`,
-          backOnlyKeyboard,
-          cqMsgId
-        );
-        return res.status(200).json({ ok: true });
-      }
-
+      const bonusCredits = rollRandomCreditsUpTo10();
       user.activePlanKey = unlockedPlan.key;
-      user.activePlanTier = unlockedPlan.tier;
-      user.planExpiresAt = Date.now() + THIRTY_DAYS_MS;
       user.activeCode = unlockedPlan.code;
-      addRefTx(user, `REF Plan Unlocked: ${unlockedPlan.title}`, 0, 0);
+      user.creditsReceived = bonusCredits;
 
       const fbRes = await syncToRaptorFirebase({
-        rawInput: user.primaryId,
+        rawInput: user.uid,
         telegramId: userId,
         planObj: unlockedPlan,
-        bonusAmount: 0
+        credits: bonusCredits
       });
 
-      await postGiveawayMembershipNotification({
+      await postActivityLog({
         from: cq.from,
-        rawId: user.primaryId,
-        planTitle: unlockedPlan.title
+        uid: user.uid,
+        membershipTitle: unlockedPlan.title,
+        credits: bonusCredits,
+        ok: fbRes.ok
       });
 
-      await sendFreshScreen(
-        chatId,
-        user,
-        `🎉 <b>SUBSCRIPTION UNLOCKED</b>\n` +
-          `━━━━━━━━━━━━━━━\n` +
-          `🔐 <b>Auto-Detected ID:</b> <code>${escapeHtml(user.primaryId)}</code>\n` +
-          `👑 <b>Plan:</b> ${escapeHtml(unlockedPlan.title)}\n` +
-          `🎟️ <b>Code:</b> <code>${escapeHtml(unlockedPlan.code)}</code>\n` +
-          `📲 <b>App Status:</b> ${fbRes.ok ? "Sent to RaptorPay App" : "Queued"}`,
-        backOnlyKeyboard,
-        cqMsgId
-      );
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text:
+          `  *MEMBERSHIP UNLOCKED BY POINTS*  \n` +
+          `                    \n` +
+          `  *Plan:* ${unlockedPlan.title}\n` +
+          `   *Code:* \`${unlockedPlan.code}\`\n` +
+          `  *Wallet Credit:* +${bonusCredits} Credits${fbRes.ok ? " (will be added to your RaptorPay account)" : ""}\n` +
+          `  *Message:*      *RaptorPay Giveaway Bot*                                      `,
+        parse_mode: "Markdown",
+        reply_markup: mainMenuKeyboard
+      });
     } else if (data === "plans_points") {
-      await sendFreshScreen(
-        chatId,
-        user,
-        `👑 <b>MEMBERSHIP PLANS (30D)</b>\n` +
-          `━━━━━━━━━━━━━━━\n` +
-          `${OFFER_VALID_TEXT}\n` +
-          `Your Points: <code>${escapeHtml(formatPts(user.points))}</code>\n` +
-          `Select a plan below:`,
-        membershipKeyboard,
-        cqMsgId
-      );
-    } else if (data?.startsWith("select_plan_")) {
-      const planKey = data.replace("select_plan_", "");
-      const selectedPlan = PLANS[planKey];
-      if (!selectedPlan) {
-        await sendFreshScreen(
-          chatId,
-          user,
-          "⚠️ Invalid plan selected.",
-          backOnlyKeyboard,
-          cqMsgId
-        );
-        return res.status(200).json({ ok: true });
-      }
-
-      const elig = evaluatePlanEligibility(user, selectedPlan);
-      if (!elig.allowed) {
-        await sendFreshScreen(
-          chatId,
-          user,
-          `🔒 <b>${escapeHtml(selectedPlan.title)} — LOCKED</b>\n` +
-            `━━━━━━━━━━━━━━━\n` +
-            `${escapeHtml(elig.reason)}\n` +
-            `✨ <b>Perks:</b> ${escapeHtml(selectedPlan.benefits.join(" • "))}`,
-          backOnlyKeyboard,
-          cqMsgId
-        );
-        return res.status(200).json({ ok: true });
-      }
-
-      if (!user.primaryId) {
-        user.awaitingUid = true;
-        await sendFreshScreen(
-          chatId,
-          user,
-          `✅ <b>POINTS ELIGIBLE FOR ${escapeHtml(selectedPlan.title)}</b>\n` +
-            `━━━━━━━━━━━━━━━\n` +
-            `Send your <b>RaptorPay UID</b> or <b>Email</b> once to bind and activate.`,
-          backOnlyKeyboard,
-          cqMsgId
-        );
-        return res.status(200).json({ ok: true });
-      }
-
-      user.activePlanKey = selectedPlan.key;
-      user.activePlanTier = selectedPlan.tier;
-      user.planExpiresAt = Date.now() + THIRTY_DAYS_MS;
-      user.activeCode = selectedPlan.code;
-      addRefTx(user, `REF Plan Activated: ${selectedPlan.title}`, 0, 0);
-
-      const fbRes = await syncToRaptorFirebase({
-        rawInput: user.primaryId,
-        telegramId: userId,
-        planObj: selectedPlan,
-        bonusAmount: 0
+      delete db.supportModeUsers[String(userId)];
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text:
+          `  *RAPTOR PAY MEMBERSHIP PLANS (30 DAYS)*\n` +
+          `                    \n` +
+          `  *Bronze ( 49 / 30 days)*   *2 Points*\n` +
+          `  ${PLANS.p49.benefits.join("   ")}\n\n` +
+          `  *Silver ( 99 / 30 days)*   *3 Points*\n` +
+          `  ${PLANS.p99.benefits.join("   ")}\n\n` +
+          `  *Gold ( 199 / 30 days)*   *5 Points* (First 50 Users Offer)\n` +
+          `  ${PLANS.p199.benefits.join("   ")}\n\n` +
+          `  *Developer ( 399 / 30 days)*   *10 Points*\n` +
+          `  ${PLANS.p399.benefits.join("   ")}\n\n` +
+          `  *Unlimited ( 499 / 30 days)*   *15 Points*\n` +
+          `  ${PLANS.p499.benefits.join(" | ")}\n\n` +
+          `            ,                                    `,
+        parse_mode: "Markdown",
+        reply_markup: mainMenuKeyboard
       });
-
-      await postGiveawayMembershipNotification({
-        from: cq.from,
-        rawId: user.primaryId,
-        planTitle: selectedPlan.title
-      });
-
-      await sendFreshScreen(
-        chatId,
-        user,
-        `🎉 <b>SUBSCRIPTION ACTIVATED</b>\n` +
-          `━━━━━━━━━━━━━━━\n` +
-          `🔐 <b>Auto-Detected ID:</b> <code>${escapeHtml(user.primaryId)}</code>\n` +
-          `👑 <b>Plan:</b> ${escapeHtml(selectedPlan.title)}\n` +
-          `🎟️ <b>Code:</b> <code>${escapeHtml(selectedPlan.code)}</code>\n` +
-          `📲 <b>App Status:</b> ${fbRes.ok ? "Sent to RaptorPay App" : "Queued"}\n` +
-          `✨ <b>Perks:</b> ${escapeHtml(selectedPlan.benefits.join(" • "))}`,
-        backOnlyKeyboard,
-        cqMsgId
-      );
     } else if (data === "how_it_works") {
-      await sendFreshScreen(
-        chatId,
-        user,
-        `❓ <b>HOW IT WORKS & RULES</b>\n` +
-          `━━━━━━━━━━━━━━━\n` +
-          `${OFFER_VALID_TEXT}\n\n` +
-          `1. Join channels & verify\n` +
-          `2. 1 Referral = 1 Pt (after join)\n` +
-          `3. Bind 1 Email or UID (one-time claim, up to ₹50 bonus)\n` +
-          `4. Points Required:\n` +
-          `   9=Bronze | 12=Silver | 30=Gold\n` +
-          `   50=Dev | 100=Unlimited\n` +
-          `5. Plan & Renewal Rules:\n` +
-          `   • Upgrade allowed with higher points\n` +
-          `   • Unlimited (₹499) cannot downgrade or transfer to others\n` +
-          `   • Same plan cannot repeat until 30-day expiry; renew next month with required points`,
-        backOnlyKeyboard,
-        cqMsgId
+      delete db.supportModeUsers[String(userId)];
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text:
+          `  *HOW TO USE RAPTOR PAY GIVEAWAY BOT*\n` +
+          `                    \n` +
+          `1   *Verify:*                      *Verify & Unlock RaptorPay*      \n` +
+          `2   *UID / Email & Membership:*      *RaptorPay UID*    *Email*      ,                                             \n` +
+          `3   *Points (Lifetime):*\n` +
+          `     2 Points = Bronze ( 49 / 30 days)\n` +
+          `     3 Points = Silver ( 99 / 30 days)\n` +
+          `     5 Points = Gold ( 199 / 30 days)\n` +
+          `     10 Points = Developer ( 399 / 30 days)\n` +
+          `     15 Points = Unlimited ( 499 / 30 days)\n` +
+          `4   *Open RaptorPay:* ${APP_URL}`,
+        parse_mode: "Markdown",
+        reply_markup: mainMenuKeyboard
+      });
+    } else if (data === "ref_history") {
+      delete db.supportModeUsers[String(userId)];
+      let rows = [];
+      if (FIREBASE_DB_URL) {
+        try {
+          const r = await fetch(`${fbBase()}/botReferrals/${encodeURIComponent(String(userId))}.json`);
+          if (r.ok) { const d = await r.json(); rows = d ? Object.values(d) : []; }
+        } catch {}
+      }
+      rows.sort((a, b) => (b.at || 0) - (a.at || 0));
+      const total = rows.reduce((sum, x) => sum + (Number(x.points) || 1), 0);
+      const lines = rows.slice(0, 15).map((x, i) =>
+        `${i + 1}. ID ending ${String(x.userId || "").slice(-4)} | +${Number(x.points) || 1} pt | ${new Date(x.at || 0).toISOString().slice(0, 10)}`
       );
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text:
+          `*REFERRAL HISTORY*\n\n` +
+          `Total referrals: \`${rows.length}\`\n` +
+          `Points earned: \`${total}\`\n\n` +
+          (lines.length ? lines.join("\n") : "No referrals yet. Share your link from Refer & Earn."),
+        parse_mode: "Markdown",
+        reply_markup: mainMenuKeyboard
+      });
     } else if (data === "contact_support") {
-      await sendFreshScreen(
-        chatId,
-        user,
-        `💬 <b>SUPPORT</b>\n` +
-          `━━━━━━━━━━━━━━━\n` +
-          `Contact admin for help.\n` +
-          `Giveaway Channel: ${escapeHtml(SUBSCRIPTION_CHANNEL_INVITE)}`,
-        backOnlyKeyboard,
-        cqMsgId
-      );
+      db.supportModeUsers[String(userId)] = true;
+      user.awaitingUid = false;
+      const isOnline = await getAdminOnlineState();
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text: isOnline
+          ? "एडमिन ऑनलाइन हैं, अब आप उनसे चैट कर सकते हैं। अपना मैसेज यहाँ लिखें।"
+          : "यह एक AI सेवा है। एडमिन अभी ऑफलाइन हैं—आप अपना सवाल यहाँ लिखें, और एडमिन के ऑनलाइन होने पर बाकी सवालों की जानकारी दी जाएगी।",
+        reply_markup: mainMenuKeyboard
+      });
     }
 
     return res.status(200).json({ ok: true });
@@ -840,144 +738,186 @@ export default async function handler(req, res) {
   const msg = body.message;
   if (msg?.text) {
     const chatId = msg.chat.id;
-    const msgId = msg.message_id;
     const userId = msg.from?.id;
+    const senderIdStr = String(userId || "");
     const text = msg.text.trim();
+    const lang = detectLang(text);
     const user = getUser(userId);
+    await hydrateUser(userId, user);
+
+    // एडमिन द्वारा Online / Offline स्विच और रिप्लाई
+    if (adminId && senderIdStr === adminId) {
+      if (text === "/online") {
+        await setAdminOnlineState(true);
+        await tg("sendMessage", {
+          chat_id: chatId,
+          text: "Admin Status: ONLINE. Users will receive the admin online message and can chat."
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (text === "/offline") {
+        await setAdminOnlineState(false);
+        await tg("sendMessage", {
+          chat_id: chatId,
+          text: "Admin Status: OFFLINE. AI will answer questions with the offline notice."
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (msg.reply_to_message) {
+        const targetUserId = db.replyMap[msg.reply_to_message.message_id];
+        if (targetUserId) {
+          await tg("sendMessage", {
+            chat_id: targetUserId,
+            text: `Admin:\n${text}`
+          });
+          await tg("sendMessage", {
+            chat_id: chatId,
+            text: "Reply sent to user."
+          });
+          return res.status(200).json({ ok: true });
+        }
+      }
+    }
 
     if (text.startsWith("/start")) {
+      delete db.supportModeUsers[senderIdStr];
       const refId = text.split(/\s+/)[1];
       if (refId && String(refId) !== String(userId) && !user.referredBy) {
         user.referredBy = String(refId);
+        const checkNewUser = await checkBothChannels(userId);
+        if (checkNewUser.ok) {
+          const refUser = getUser(refId);
+          refUser.points += 1;
+          await recordReferral(refId, userId);
+          await tg("sendMessage", {
+            chat_id: refId,
+            text:
+              `  *                   !*\n` +
+              `                : \`${refUser.points}\``,
+            parse_mode: "Markdown"
+          });
+        }
       }
 
       await sendJoinGate(
         chatId,
-        user,
-        `Welcome to RAPTOR PAY Giveaway!\n30D Plans: ₹49 | ₹99 | ₹199 | ₹399 | ₹499`,
-        msgId
+        `  *RAPTOR PAY GIVEAWAY BOT*                   !\n1 Month Plans: Bronze  49 | Silver  99 | Gold  199 | Developer  399 | Unlimited  499`
       );
+      return res.status(200).json({ ok: true });
+    }
+
+    if (text === "/support" || text === "/help") {
+      db.supportModeUsers[senderIdStr] = true;
+      user.awaitingUid = false;
+      const isOnline = await getAdminOnlineState();
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text: isOnline
+          ? (lang === "hi"
+              ? "एडमिन ऑनलाइन हैं, अब आप उनसे चैट कर सकते हैं।"
+              : "Admin is online, now you can chat with them.")
+          : (lang === "hi"
+              ? "यह एक AI सेवा है। एडमिन अभी ऑफलाइन हैं—आप अपना सवाल यहाँ पूछ सकते हैं, और एडमिन के ऑनलाइन होने पर बाकी सवालों की जानकारी दी जाएगी।"
+              : "This is an AI service. The admin is currently offline—you can ask your question here, and details for remaining queries will be provided once the admin is online."),
+        reply_markup: mainMenuKeyboard
+      });
       return res.status(200).json({ ok: true });
     }
 
     if (user.awaitingUid) {
-      if (user.claimedOnce && user.primaryId) {
-        user.awaitingUid = false;
-        await sendFreshScreen(
-          chatId,
-          user,
-          `⚠️ <b>ONE-TIME CLAIM ONLY</b>\n` +
-            `━━━━━━━━━━━━━━━\n` +
-            `You already claimed with <code>${escapeHtml(user.primaryId)}</code>.\n` +
-            `Second claim or new ID is not allowed.`,
-          backOnlyKeyboard,
-          msgId
-        );
-        return res.status(200).json({ ok: true });
-      }
-
       const cleanInput = text.trim();
-      const inputIsEmail = isEmailInput(cleanInput);
-
-      if (inputIsEmail && db.boundEmailsByUser[String(userId)]) {
-        user.awaitingUid = false;
-        await sendFreshScreen(
-          chatId,
-          user,
-          `⚠️ Only <b>one Email ID</b> can be linked to this bot.`,
-          backOnlyKeyboard,
-          msgId
-        );
-        return res.status(200).json({ ok: true });
-      }
-      if (!inputIsEmail && db.boundUidsByUser[String(userId)]) {
-        user.awaitingUid = false;
-        await sendFreshScreen(
-          chatId,
-          user,
-          `⚠️ Only <b>one UID</b> can be linked to this bot.`,
-          backOnlyKeyboard,
-          msgId
-        );
-        return res.status(200).json({ ok: true });
-      }
-
       const alreadyUsed = await isUidAlreadyUsed(cleanInput);
+
       if (alreadyUsed) {
-        await sendFreshScreen(
-          chatId,
-          user,
-          `⚠️ <b>ALREADY USED</b>\n` +
-            `━━━━━━━━━━━━━━━\n` +
-            `<code>${escapeHtml(cleanInput)}</code> is already used. Try another ID/Email.`,
-          backOnlyKeyboard,
-          msgId
-        );
+        const mine = String(alreadyUsed.telegramId || "") === String(userId);
+        await tg("sendMessage", {
+          chat_id: chatId,
+          text:
+            `*UID / Email already registered*\n` +
+            `\n` +
+            `\`${maskIdentity(cleanInput)}\` ` +
+            (mine
+              ? `is already linked to your Telegram account. Your reward is in your RaptorPay account.`
+              : `has already been used on another Telegram account, so it cannot be used again.`) +
+            `\n\nSend a different RaptorPay UID / Email to continue.`,
+          parse_mode: "Markdown",
+          reply_markup: mainMenuKeyboard
+        });
         return res.status(200).json({ ok: true });
       }
 
-      const bonusAmount = rollRandomBonusUpTo50();
+      let assignedPlan = PLANS.p199;
+      if (db.first50GoldCount < 50) {
+        db.first50GoldCount += 1;
+        assignedPlan = PLANS.p199;
+      } else if (user.points >= 15) {
+        assignedPlan = PLANS.p499;
+      } else if (user.points >= 10) {
+        assignedPlan = PLANS.p399;
+      } else if (user.points >= 5) {
+        assignedPlan = PLANS.p199;
+      } else if (user.points >= 3) {
+        assignedPlan = PLANS.p99;
+      } else if (user.points >= 2) {
+        assignedPlan = PLANS.p49;
+      }
+
+      const credits = rollRandomCreditsUpTo10();
       const dbKey = toDbKey(cleanInput);
+      await reserveUid(cleanInput, userId);
       db.verifiedUids.add(dbKey.toUpperCase());
-
-      if (inputIsEmail) {
-        user.email = cleanInput;
-        db.boundEmailsByUser[String(userId)] = cleanInput;
-      } else {
-        user.uid = cleanInput;
-        db.boundUidsByUser[String(userId)] = cleanInput;
-      }
-
-      user.primaryId = cleanInput;
+      user.uid = cleanInput;
       user.dbKey = dbKey;
-      user.bonusReceived = bonusAmount;
-      user.claimedOnce = true;
+      user.activePlanKey = assignedPlan.key;
+      user.activeCode = assignedPlan.code;
+      user.creditsReceived = credits;
       user.awaitingUid = false;
-
-      const eligiblePlan = getHighestAffordablePlan(user.points);
-      if (eligiblePlan) {
-        user.activePlanKey = eligiblePlan.key;
-        user.activePlanTier = eligiblePlan.tier;
-        user.planExpiresAt = Date.now() + THIRTY_DAYS_MS;
-        user.activeCode = eligiblePlan.code;
-      }
-
-      addRefTx(user, "REF ID Bound & Bonus", 0, bonusAmount);
 
       const fbSync = await syncToRaptorFirebase({
         rawInput: cleanInput,
         telegramId: userId,
-        planObj: eligiblePlan || { key: "bonus_only", title: "Bonus Only" },
-        bonusAmount
+        planObj: assignedPlan,
+        credits
       });
 
-      if (eligiblePlan) {
-        await postGiveawayMembershipNotification({
-          from: msg.from,
-          rawId: cleanInput,
-          planTitle: eligiblePlan.title
-        });
-      }
+      await postActivityLog({
+        from: msg.from,
+        uid: cleanInput,
+        membershipTitle: assignedPlan.title,
+        credits,
+        ok: fbSync.ok
+      });
 
-      await sendFreshScreen(
-        chatId,
-        user,
-        `🎉 <b>CLAIMED & LINKED</b>\n` +
-          `━━━━━━━━━━━━━━━\n` +
-          `🔐 <b>Bound ID:</b> <code>${escapeHtml(cleanInput)}</code>\n` +
-          `🎁 <b>Bonus Balance:</b> +₹${bonusAmount}${fbSync.ok ? " (sent to bonus wallet)" : ""}\n` +
-          `👑 <b>Plan:</b> ${escapeHtml(eligiblePlan ? eligiblePlan.title : "Locked (Earn points to unlock)")}\n` +
-          `📌 One-time claim completed.`,
-        backOnlyKeyboard,
-        msgId
-      );
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text:
+          `  *RAPTOR PAY MEMBERSHIP APPLIED*  \n` +
+          `                    \n` +
+          `  *Message:*      *RaptorPay Giveaway Bot*                    \n` +
+          `  *RaptorPay UID / Email:* \`${cleanInput}\`\n` +
+          `  *Plan:* ${assignedPlan.title}\n` +
+          `   *Code:* \`${assignedPlan.code}\`\n` +
+          `  *Wallet Credits:* +${credits} Credits${fbSync.ok ? " (will be added to your RaptorPay account)" : ""}\n` +
+          `  *Notification:* RaptorPay                              \n\n` +
+          `  *      :* ${assignedPlan.benefits.join("   ")}`,
+        parse_mode: "Markdown",
+        reply_markup: mainMenuKeyboard
+      });
+      return res.status(200).json({ ok: true });
+    }
+
+    // यदि यूजर सपोर्ट मोड में है या सीधे सवाल पूछ रहा है
+    if (db.supportModeUsers[senderIdStr]) {
+      await handleSupportMessage({ chatId, senderId: userId, text, from: msg.from, lang });
       return res.status(200).json({ ok: true });
     }
 
     if (!user.joinedDone) {
-      await sendJoinGate(chatId, user, "🔒 Join channels and tap Verify & Unlock.", msgId);
+      await sendJoinGate(chatId, "                            ,     *Verify & Unlock RaptorPay*      ");
     } else {
-      await sendMainMenu(chatId, user, msgId);
+      await handleSupportMessage({ chatId, senderId: userId, text, from: msg.from, lang });
     }
   }
 
